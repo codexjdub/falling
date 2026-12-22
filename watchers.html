@@ -99,7 +99,8 @@ const ROOM={lim:[-W,W,-W,W],hold:[W,W,W,W],fog:[45,270],quilt:99,first:110}, PLA
   alley:{open:1,lim:[-W,W,-99,99],hold:[W,W,0,0],fog:[60,430],quilt:99,first:150},
   towers:{open:1,lim:[-33,33,-33,33],hold:[33,33,33,33],fog:[90,760],quilt:15.2,first:300}};
 let place=ROOM, tall=null;
-const zoneSpec=n=>({len:Math.min(900+n*150,1500), g:Math.min(12+n,17)*tune.g, vt:Math.min(60+n*6,92)*tune.top, gap:2*Math.max(1.9-n*.22,.95)*tune.gap, hole:Math.max(10.5-n*.7,7.2)});
+const zoneSpec=n=>({len:Math.min(1500+n*220,2400), g:Math.min(12+n,17)*tune.g, vt:Math.min(116+n*8,150)*tune.top, gap:Math.max(3.1-n*.35,2.1)*tune.gap, hole:Math.max(10.5-n*.7,7.2)});
+const TUMBLE=3.5;
 
 /* ---------- renderer ---------- */
 let R3;
@@ -152,10 +153,10 @@ const boxes=n=>{const m=new T.InstancedMesh(boxG,new T.MeshBasicMaterial({vertex
 const M4=new T.Matrix4(), COL=new T.Color();
 const put=(m,x,y,z,w,h,d,c)=>{if(m.count>=m.instanceMatrix.count)return; M4.makeScale(w,h,d).setPosition(x,y,z); m.setMatrixAt(m.count,M4); m.setColorAt(m.count,COL.set(c)); m.count++};
 const flush=m=>{m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true};
-const obs=boxes(1400), deco=boxes(6000);
+const obs=boxes(1400), deco=boxes(10000);
 /* outside: the night, and the ground you are falling towards */
 const NIGHT=`varying vec3 d;uniform vec3 fogc;float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-  void main(){vec3 n=normalize(d);vec3 c=mix(fogc,fogc*1.5+vec3(.07,.07,.15),smoothstep(-.05,.8,n.y));vec2 g=n.xz/(abs(n.y)+.3)*26.,i=floor(g);vec2 o=fract(g)-.5-(vec2(h(i+3.),h(i+7.))-.5)*.6;
+  void main(){vec3 n=normalize(d);vec3 c=mix(fogc,fogc*1.5+vec3(.10,.11,.24),smoothstep(-.05,.8,n.y));vec2 g=n.xz/(abs(n.y)+.3)*26.,i=floor(g);vec2 o=fract(g)-.5-(vec2(h(i+3.),h(i+7.))-.5)*.6;
   c+=step(.82,h(i))*(1.-smoothstep(.03,.09,length(o)))*smoothstep(.02,.3,n.y)*vec3(1.,.95,.82);float k=acos(clamp(dot(n,normalize(vec3(.55,.62,-.56))),-1.,1.));c=mix(c,vec3(1.,.95,.80),1.-smoothstep(.10,.104,k));gl_FragColor=vec4(c,1.);}`;
 const sky=new T.Mesh(new T.SphereGeometry(50,32,20),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{fogc:look.fogc},vertexShader:'varying vec3 d;void main(){d=position;gl_Position=(projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.)).xyww;}',fragmentShader:NIGHT})); sky.frustumCulled=false; sky.renderOrder=3; scene.add(sky);
 const ground=new T.Mesh(new T.PlaneGeometry(3000,3000).rotateX(-Math.PI/2),new T.ShaderMaterial({extensions:{derivatives:true},uniforms:{t:look.t,fogc:look.fogc,alley:{value:0},lim:{value:15}},
@@ -188,20 +189,20 @@ let rows=[], quiltY=0, target={x:0,z:0};
 function build(n,top){
   const z=zoneSpec(n), p=PAL[n%PAL.length]; place=PLACE[p.at]||ROOM; tall=p.at==='towers'?[.04,.38,.1,.6].map(k=>top-k*z.len):null; rows=[]; obs.count=deco.count=0; quiltY=top-z.len; target={x:0,z:0};
   const vAt=d=>z.vt*Math.sqrt(1-Math.exp(-2*z.g*d/(z.vt*z.vt)));
-  let d=n?place.first:285, last='';
-  while(d<z.len-110){
+  let d=n?place.first:340, last='';
+  while(d<z.len-190){
     const v=vAt(d), dt=z.gap, reach=Math.min(18*dt*.62,14), a=rnd(0,6.28), r=rnd(.45,1)*reach;
     target={x:cl(target.x+Math.cos(a)*r,-9,9),z:cl(target.z+Math.sin(a)*r,-9,9)};
     const kinds=n?['half','bridge','cross','hole','corner','hole']:['half','bridge','half','cross','hole']; let kind; do kind=kinds[Math.floor(Math.random()*kinds.length)];while(kind===last); last=kind;
     rows.push(row(kind,top-d,target,z.hole,p)); d+=Math.max(v*dt,26);
   }
-  const F=[], up=700, down=-z.len-700, HP=Math.PI/2; /* what stands around you */
+  const F=[], up=n?700:15, down=-z.len-700, HP=Math.PI/2; /* what stands around you */
   if(!place.open)F.push([0,-W,0,2*W,0,.94,up,down],[W,0,-HP,2*W,1,.80,up,down],[0,W,Math.PI,2*W,2,1,up,down],[-W,0,HP,2*W,3,1,up,down]);
   if(p.at==='face'){F.push([-W,0,HP,624,3,1,up,-z.len]);city(F,top,z.len,true,n)}
   if(p.at==='alley'){F.push([W,0,-HP,624,1,.72,up,-z.len],[-W,0,HP,624,3,1,up,-z.len]);washing(top,z.len)}
   if(p.at==='towers')city(F,top,z.len,false,n);
-  raise(F,top); flush(obs); flush(deco); sky.visible=ground.visible=!!place.open; ground.position.y=quiltY; ground.material.uniforms.alley.value=p.at==='alley'?1:0; ground.material.uniforms.lim.value=Math.min(place.quilt,22)-.3;
-  look.fogr.value.set(...place.fog); scene.fog.near=place.fog[0]; scene.fog.far=place.fog[1]; cam.far=place.open?2600:900;
+  raise(F,top); flush(obs); flush(deco); ground.visible=!!place.open; ground.position.y=quiltY; ground.material.uniforms.alley.value=p.at==='alley'?1:0; ground.material.uniforms.lim.value=Math.min(place.quilt,22)-.3;
+  look.fogr.value.set(...place.fog); scene.fog.near=place.fog[0]; scene.fog.far=place.fog[1]; cam.far=2600;
   for(const k of['wall','trim','glass','lit'])look[k].value.set(p[k]); look.fogc.value.set(p.fog); look.who.value=p.who; look.near.value=p.near;
   scene.fog.color.set(p.fog); scene.background.set(p.fog);
   const q=PAL[(n+1)%PAL.length]; quilt.position.y=quiltY; quilt.visible=true; const U=quilt.material.uniforms;
@@ -237,12 +238,12 @@ function row(kind,y,t,h,p){
 
 /* the quilt: from above it reads as the ground */
 const quilt=new T.Mesh(new T.PlaneGeometry(44,44,110,110).rotateX(-Math.PI/2),new T.ShaderMaterial({side:T.DoubleSide,extensions:{derivatives:true},
-  uniforms:{at:{value:new T.Vector2()},pull:{value:0},hole:{value:0},lim:{value:99},fogr:look.fogr,time:{value:0},fogc:{value:new T.Color()},pal:{value:[0,0,0,0].map(()=>new T.Color())}},
+  uniforms:{at:{value:new T.Vector2()},pull:{value:0},hole:{value:0},lim:{value:99},glow:{value:0},glowc:look.lit,fogr:look.fogr,time:{value:0},fogc:{value:new T.Color()},pal:{value:[0,0,0,0].map(()=>new T.Color())}},
   vertexShader:`uniform vec2 at;uniform float pull,time;varying vec3 w;varying float dep;
     void main(){vec3 p=position;float d=distance(p.xz,at);float k=exp(-d*d/60.);float a=atan(p.z-at.y,p.x-at.x);
     p.y-=pull*k;p.y+=sin(a*9.+sin(d)*.6)*.05*pull*smoothstep(.5,5.,d)*k;p.y+=sin(d*1.3-time*9.)*.03*pull*k;
     vec4 m=modelMatrix*vec4(p,1.);w=vec3(position.x,m.y,position.z);vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}`,
-  fragmentShader:`uniform vec2 at,fogr;uniform float hole,lim;uniform vec3 fogc,pal[4];varying vec3 w;varying float dep;
+  fragmentShader:`uniform vec2 at,fogr;uniform float hole,lim,glow;uniform vec3 glowc;uniform vec3 fogc,pal[4];varying vec3 w;varying float dep;
     float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
     void main(){if(max(abs(w.x),abs(w.z))>lim)discard;vec2 q=w.xz-at;float a=atan(q.y,q.x);float jag=abs(fract(a*2.7)-.5)*3.2+abs(fract(a*7.3+.3)-.5)*1.1;
     if(hole>0.&&length(q)+jag*min(hole,1.)<hole)discard;
@@ -251,7 +252,7 @@ const quilt=new T.Mesh(new T.PlaneGeometry(44,44,110,110).rotateX(-Math.PI/2),ne
     if(m>.09&&m<.115&&fract((f.x+f.y)*9.)<.6)col=mix(col,vec3(1.),.6);
     if(r>.42&&r<.7&&length(f-.5)<.2)col=pal[0];
     vec3 n=normalize(cross(dFdx(w),dFdy(w)));if(n.y<0.)n=-n;col*=.55+.45*clamp(dot(n,normalize(vec3(-.35,.85,.3))),0.,1.)*1.12;
-    gl_FragColor=vec4(mix(col,fogc,smoothstep(fogr.x,fogr.y,dep)),1.);}`}));
+    gl_FragColor=vec4(mix(mix(col,glowc,.85*smoothstep(50.,380.,dep)),mix(col,fogc,smoothstep(fogr.x,fogr.y,dep)),1.-glow),1.);}`}));
 quilt.frustumCulled=false; scene.add(quilt);
 
 /* ---------- ledge, body, and what falls with you ---------- */
@@ -433,10 +434,11 @@ function sound(){
   const C=window.AudioContext||window.webkitAudioContext; if(!C)return; ac=new C();
   const out=ac.createGain(), cp=ac.createDynamicsCompressor(); out.gain.value=muted?0:.9; out.connect(cp).connect(ac.destination);
   const nb=ac.createBuffer(1,ac.sampleRate*4,ac.sampleRate), d=nb.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
-  const layer=(type,f,q)=>{const s=ac.createBufferSource(),b=ac.createBiquadFilter(),g=ac.createGain();s.buffer=nb;s.loop=true;b.type=type;b.frequency.value=f;b.Q.value=q;g.gain.value=0;s.connect(b).connect(g).connect(out);s.start(0,Math.random()*3);return{f:b.frequency,g:g.gain}};
+  const layer=(type,f,q)=>{const s=ac.createBufferSource(),b=ac.createBiquadFilter(),g=ac.createGain();s.buffer=nb;s.loop=true;b.type=type;b.frequency.value=f;b.Q.value=q;g.gain.value=0;s.connect(b).connect(g).connect(out);s.start(0,Math.random()*3);return{f:b.frequency,g:g.gain,n:g}};
   const tones=Array.from({length:7},()=>{const o=ac.createOscillator(),g=ac.createGain();g.gain.value=0;o.connect(g).connect(out);o.start();return{f:o.frequency,g:g.gain}});
   const drone=ac.createGain(); drone.gain.value=0; drone.connect(out); for(const[f,v,k]of[[41,.5,'sine'],[43.6,.5,'sine'],[61.7,.16,'triangle'],[87.1,.07,'triangle']]){const o=ac.createOscillator(),g=ac.createGain();o.type=k;o.frequency.value=f;g.gain.value=v;o.connect(g).connect(drone);o.start()}
-  A={out,nb,drone:{g:drone.gain},low:layer('lowpass',160,.7),hiss:layer('bandpass',700,.7),room:layer('lowpass',260,.3),tones};
+  const beat=layer('bandpass',520,.6), swing=ac.createGain(), lfo=ac.createOscillator(), depth2=ac.createGain(); swing.gain.value=depth2.gain.value=.5; lfo.connect(depth2).connect(swing.gain); lfo.start(); beat.n.disconnect(); beat.n.connect(swing).connect(out); /* one beat for every floor you pass */
+  A={out,nb,beat,rate:lfo.frequency,drone:{g:drone.gain},low:layer('lowpass',160,.7),hiss:layer('bandpass',700,.7),room:layer('lowpass',260,.3),tones};
 }
 const to=(p,v,t=.05)=>p.setTargetAtTime(v,ac.currentTime,t);
 function gust(vol,pan,f0,f1,dur,type='bandpass'){ if(!A)return; const t=ac.currentTime,s=ac.createBufferSource(),b=ac.createBiquadFilter(),g=ac.createGain();s.buffer=A.nb;b.type=type;b.Q.value=.9;b.frequency.setValueAtTime(f0,t);b.frequency.exponentialRampToValueAtTime(f1,t+dur);
@@ -445,15 +447,17 @@ function gust(vol,pan,f0,f1,dur,type='bandpass'){ if(!A)return; const t=ac.curre
 function thump(vol,f=58,at=0){ if(!A)return; const t=ac.currentTime+at,o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(f*1.6,t);o.frequency.exponentialRampToValueAtTime(f*.7,t+.16);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.015);g.gain.exponentialRampToValueAtTime(.0001,t+.24);o.connect(g).connect(A.out);o.start(t);o.stop(t+.3)}
 function creak(vol){ if(!A)return; const t=ac.currentTime,o=ac.createOscillator(),b=ac.createBiquadFilter(),g=ac.createGain(),d=rnd(.22,.6),f=rnd(38,70);o.type='sawtooth';o.frequency.setValueAtTime(f,t);o.frequency.linearRampToValueAtTime(f*rnd(1.2,1.7),t+d*.6);o.frequency.linearRampToValueAtTime(f*.8,t+d);b.type='bandpass';b.Q.value=7;b.frequency.setValueAtTime(rnd(500,800),t);b.frequency.linearRampToValueAtTime(rnd(800,1300),t+d);
   g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+d*.3);g.gain.linearRampToValueAtTime(.0001,t+d);o.connect(b).connect(g).connect(A.out);o.start(t);o.stop(t+d+.05)}
+/* phones that can will buzz */
+const shiver=ms=>{if(!muted&&navigator.vibrate)try{navigator.vibrate(ms)}catch(e){}};
 let gliss=0;
 function hum(dt,wind,room,drone){ if(!A)return; const w=wind*wind; to(A.drone.g,drone*.55,.25);
-  to(A.low.g,w*.95);to(A.low.f,120+wind*420);to(A.hiss.g,Math.pow(wind,2.6)*.42*(1+.25*Math.sin(S.t*7)*Math.sin(S.t*3.1)));to(A.hiss.f,500+w*1900);to(A.room.g,room*.1,.12);
+  to(A.low.g,w*.95);to(A.low.f,120+wind*420);to(A.hiss.g,Math.pow(wind,2.6)*.42*(1+.25*Math.sin(S.t*7)*Math.sin(S.t*3.1)));to(A.hiss.f,500+w*1900);to(A.room.g,room*.1,.12);to(A.rate,Math.max(.5,S.v/FLOOR),.03);to(A.beat.g,S.mode==='fall'?(.11+.85*wind)*cl(S.v/40,0,1):0);to(A.beat.f,320+S.v*9);
   gliss+=dt*.034; A.tones.forEach((o,i)=>{const p=((i/7-gliss)%1+1)%1;to(o.f,38*Math.pow(2,p*7),.02);to(o.g,Math.pow(Math.sin(Math.PI*p),2)*.055*wind*(1-p*.6))});
 }
-const hush=()=>{if(A)for(const o of[A.low,A.hiss,A.room,A.drone,...A.tones])to(o.g,0,.012)};
+const hush=()=>{if(A)for(const o of[A.low,A.hiss,A.room,A.beat,A.drone,...A.tones])to(o.g,0,.012)};
 
 /* ---------- state ---------- */
-const S={mode:'ledge',zone:0,x:0,y:0,z:FEET.z,vx:0,vz:0,v:0,th:0,om:0,t:0,since:0,close:0,roll:0,fov:76,kick:0,beat:0,pull:0,tear:0,falls:0,watch:0,pass:0,peak:0,tries:0,gone:[0,3,-10],creak:1};
+const S={mode:'ledge',zone:0,x:0,y:0,z:FEET.z,vx:0,vz:0,v:0,th:0,om:0,t:0,since:0,close:0,roll:0,fov:76,kick:0,beat:0,pull:0,tear:0,falls:0,watch:0,pass:0,peak:0,tries:0,gone:[0,3,-10],creak:1,brace:0,swell:false};
 let best=load('best',0), held=false, mouse={x:0,y:0}, stick=null, touchAt=null, guard=0;
 const keys={};
 function hint(s){const h=$('hint');if(s){h.classList.toggle('side',S.mode==='ledge');h.textContent=s;h.classList.remove('off')}else h.classList.add('off')}
@@ -511,16 +515,16 @@ function step(dt){
     const grip=cl(S.since/1.1,0,1), k=1-Math.exp(-dt*4.6*grip); S.vx+=(ix*19-S.vx)*k; S.vz+=(iz*19-S.vz)*k; S.x+=S.vx*dt; S.z+=S.vz*dt;
     for(const a of['x','z']){const s=Math.sign(S[a]),v='v'+a,room=EDGE-Math.abs(S[a]);if(Math.abs(place.lim[(a==='z'?2:0)+(s>0?1:0)])>W||a==='z'&&place.hold[2]===0){S[v]=s*Math.min(S[v]*s,Math.max(room,0)*6);if(room<0)S[a]=s*EDGE;continue} /* no wall there: the wind turns you back */
       if(room>=0)continue; S[a]=Math.sign(S[a])*EDGE;if(Math.abs(S['v'+a])>6)gust(.25,a==='x'?Math.sign(S.x):0,500,200,.2);S['v'+a]*=-.12;S.kick=Math.max(S.kick,.35)}
-    const f=S.v/75; wind=cl(f,0,1.15)*(S.zone?cl((S.since-tune.hush*.5)/2,0,1):cl((S.since-tune.hush)/5,0,1)); drone=(place.open?.2:.45)*cl((S.since-1)/4,0,1); room=place.open?.8*cl((S.since-1)/3,0,1):0;
+    const f=S.v/105; wind=cl(f,0,1.15)*(S.zone?cl((S.since-tune.hush*.5)/2,0,1):cl((S.since-tune.hush)/5,0,1)); drone=(place.open?.2:.45)*cl((S.since-1)/4,0,1); room=place.open?.8*cl((S.since-1)/3,0,1):0;
     for(const r of rows){ if(r.done||S.y>r.y+BODY+1)continue; const near=r.near(S.x,S.z), nx=r.nx, top=near?0:r.top(S.x,S.z); if(S.y>r.y+BODY+top)continue;
       if(near<BODY){S.y=r.y+BODY+top;return crash(r)}
-      if(S.y<r.y-1-BODY){r.done=true; if(near<1.9){S.close++;S.kick=1} gust(cl(1.15-near/9,.1,1)*cl(f,.2,1)*.9,cl(nx/7,-1,1),1500,220,near<1.9?.5:.32)}
+      if(S.y<r.y-1-BODY){r.done=true; if(near<1.9){S.close++;S.kick=1;shiver(25)} gust(cl(1.15-near/9,.1,1)*cl(f,.2,1)*.9,cl(nx/7,-1,1),1500,220,near<1.9?.5:.32)}
     }
     if(S.falls===1&&S.zone===0){if(S.since>1&&S.since<4.4)hint(matchMedia('(pointer:coarse)').matches?'Drag to steer':'Move the mouse to steer');else if(S.since>4.4)hint('')}
-    if(S.y<=quiltY+1.2){S.mode='catch';S.since=0;S.pull=0;hush();thump(1,44);gust(.8,0,420,90,.7,'lowpass')}
+    if(S.y<=quiltY+1.2){S.mode='catch';S.since=0;S.pull=0;hush();shiver(70);thump(1,44);gust(.8,0,420,90,.7,'lowpass')}
   } else if(S.mode==='crash'){ const t0=S.since-dt; crashStep(dt); if(S.mode==='woke')return; drone=.8*cl(S.since-.5,0,1); for(const t of[.7,1.15,1.7])if(t0<t&&S.since>=t)creak(.13); /* they all want to see */
   } else if(S.mode==='catch'){
-    S.v*=Math.exp(-dt*6.6); S.y-=S.v*dt; const e=Math.exp(-dt*5); S.vx*=e;S.vz*=e;S.x+=S.vx*dt;S.z+=S.vz*dt;
+    S.v*=Math.exp(-dt*9.5); S.y-=S.v*dt; const e=Math.exp(-dt*5); S.vx*=e;S.vz*=e;S.x+=S.vx*dt;S.z+=S.vz*dt;
     if(S.since>.75)S.y+=Math.sin((S.since-.75)*5)*.9*dt*Math.exp(-(S.since-.75));
     S.pull=Math.max(S.pull*0,quiltY-(S.y-1.35)); drone=cl(S.since-.7,0,1)*.6;
     if(S.since>2){ /* it was never the ground */
@@ -534,19 +538,25 @@ function step(dt){
       for(const r of rows)if(y0>r.y&&o.position.y<=r.y+.3&&r.b.some(b=>o.position.x>b.x0&&o.position.x<b.x1&&o.position.z>b.z0&&o.position.z<b.z1)){o.position.y=r.y+.35;q.stuck=true;gust(.12,0,300,120,.15)}
       if(!torn&&o.position.y<quiltY+.3){o.position.y=quiltY+.3;q.stuck=true}}
     if(o.position.y>S.y+30||(q.stuck&&S.mode==='catch')){q.on=false;o.visible=false}}
-  const eye=S.mode==='crash'?1:S.mode==='ledge'?cl(S.th/CRIT,0,1):S.mode==='fall'&&S.since<.8&&!S.zone?1:0; S.watch+=(eye-S.watch)*(1-Math.exp(-dt*(S.mode==='ledge'?4:S.mode==='crash'?3:1.6))); S.pass+=((S.mode==='fall'?1:0)-S.pass)*(1-Math.exp(-dt*1.2));
+  const eye=S.mode==='crash'?1:S.mode==='ledge'?cl(S.th/CRIT,0,1):S.mode==='fall'&&S.since<3&&!S.zone?1:0; S.watch+=(eye-S.watch)*(1-Math.exp(-dt*(S.mode==='ledge'?4:S.mode==='crash'?3:1.6))); S.pass+=((S.mode==='fall'?1:0)-S.pass)*(1-Math.exp(-dt*1.2));
+  { /* the ground comes for you: hands out, and the air rises to meet you */
+    const left=(S.y-quiltY)/Math.max(S.v,1), want=S.mode==='fall'&&!torn&&left<1.35?cl(1.25-left*.9,0,1):S.mode==='catch'&&S.since<.3?1:0; S.brace+=(want-S.brace)*(1-Math.exp(-dt*(want?11:4)));
+    if(S.mode!=='fall'||S.since<1)S.swell=false; else if(want&&!S.swell&&S.v>30){S.swell=true;gust(1,0,150,2600,1.45);gust(.8,0,60,420,1.4,'lowpass')} }
   if(S.mode!=='woke')hum(dt,wind,room,drone);
 }
 let torn=null;
 
 const dir=new T.Vector3(), up=new T.Vector3(), tgt=new T.Vector3();
 function draw(dt){
-  const f=S.v/75, live=S.mode==='fall', calm=steady, sh=calm?0:tune.shake;
+  const f=S.v/100, live=S.mode==='fall', calm=steady, sh=calm?0:tune.shake, flip=live&&!calm&&!S.zone&&S.since<TUMBLE;
   S.kick*=Math.exp(-dt*7);
-  const want=76+(calm?0:tune.stretch*(S.mode==='ledge'?14*cl(S.th/CRIT,0,1):36*Math.pow(cl(f,0,1.3),1.4))); S.fov+=(want-S.fov)*(1-Math.exp(-dt*(S.mode==='catch'?9:5)));
+  const want=76+(calm?0:tune.stretch*(S.mode==='ledge'?14*cl(S.th/CRIT,0,1):36*Math.pow(cl(f,0,1.3),1.4))); const pull=calm?0:30*S.brace; S.fov+=(want-pull-S.fov)*(1-Math.exp(-dt*(S.mode==='catch'||pull?9:5)));
   const tall=cl(1/Math.sqrt(cam.aspect),1,1.45), half=Math.tan(S.fov*Math.PI/360)*tall; cam.fov=Math.atan(half)*360/Math.PI; cam.updateProjectionMatrix();
   let pitch=-Math.PI/2; if(S.mode==='ledge'){const sm=x=>x*x*(3-2*x),a=cl(S.th/CRIT,0,1),b=cl((S.th-CRIT)/(GONE-CRIT),0,1);pitch=mix(mix(-.86,-1.17,sm(a)),-Math.PI/2,sm(b))+Math.sin(S.t*1.3)*.008*(calm?0:1)}
-  const j=sh*(.010*f*f+.03*S.kick), n=(a,b)=>Math.sin(S.t*a)*.6+Math.sin(S.t*b+1.7)*.4;
+  /* off the ledge you turn right over: up at where you fell from, a moment to see it go, then down again */
+  if(flip){const e=x=>{x=cl(x,0,1);return x*x*(3-2*x)}; pitch-=Math.PI*(e(S.since/1.15)*.98+cl((S.since-1.15)/1.1,0,1)*.06+e((S.since-2.2)/1.25)*.96)}
+  sky.visible=!!place.open||flip; ledge.children.forEach((o,i)=>{if(i>2)o.visible=S.mode==='ledge'}); /* your feet leave with you */
+  const j=sh*(.010*Math.min(f*f,1.2)*(1+1.6*S.brace)+.03*S.kick), n=(a,b)=>Math.sin(S.t*a)*.6+Math.sin(S.t*b+1.7)*.4;
   cam.position.set(S.x+n(61,83)*j*3,S.y,S.z+n(71,47)*j*3);
   dir.set(n(53,97)*j,Math.sin(pitch),-Math.cos(pitch)+n(67,89)*j); up.set(0,Math.cos(pitch),Math.sin(pitch));
   if(live&&!calm){dir.x+=S.vx*.006;dir.z+=S.vz*.006}
@@ -556,18 +566,18 @@ function draw(dt){
   const yb=S.y-WALLH*.62;
   const fl0=Math.floor(yb/FLOOR); look.t.value=S.t; look.base.value=fl0; look.py.value=S.y-fl0*FLOOR; look.lean.value=S.watch; look.pass.value=S.pass; look.eye.value.set(S.x,S.z);
   look.gone.value.set(S.mode==='ledge'||S.y>-120?S.gone[0]:-1,S.gone[1],S.gone[2]-fl0);
-  if(ledge.visible&&S.y<-60)ledge.visible=false;
-  const U=quilt.material.uniforms; U.at.value.set(S.x,S.z); U.pull.value=S.pull; U.hole.value=torn?S.tear:0; U.time.value=S.t;
+  if(ledge.visible&&S.y<-200)ledge.visible=false;
+  const U=quilt.material.uniforms; U.at.value.set(S.x,S.z); U.pull.value=S.pull; U.hole.value=torn?S.tear:0; U.time.value=S.t; U.glow.value=torn?0:1;
   /* arms: weightless arms drift up into view */
   const rise=S.mode==='ledge'?cl((S.th-.75)/.5,0,1):1, sc=half/.78, asp=Math.min(cam.aspect,1.9);
   AIR.t.value=S.t; AIR.wind.value=S.mode==='fall'?cl(.12+f*1.1,0,1.2)*(calm?.4:1):.05; legs.rotation.x=.33-S.th;
   arms.forEach(g=>{const s=g.userData.s,fl=n(9+s*2,14)*(.015+.035*f)*(calm?.3:1),lag=S.vx*.004,loose=cl(1-f,0,1); g.visible=rise>.01&&S.mode!=='crash';
-    g.scale.setScalar(1.78*sc*cl(asp*.95,.62,1)); g.position.set(s*half*asp*.70-lag*half,(-.50+.10*rise+(rise-1)*1.1+Math.sin(S.t*1.7+s)*.02)*half+S.vz*.003*half,-1.05);
-    g.rotation.set(-.62+fl,s*.18,s*(.30-.16*loose)+fl); g.userData.h.rotation.set(.34+.14*f+fl*1.2,-s*.10,-s*(.16+.10*f)+fl*.7)});
+    g.scale.setScalar(1.78*sc*cl(asp*.95,.62,1)); g.position.set(s*half*asp*mix(.70,.30,S.brace)-lag*half,(mix(-.50,-.40,S.brace)+.10*rise+(rise-1)*1.1+Math.sin(S.t*1.7+s)*.02)*half+S.vz*.003*half,-1.05);
+    g.rotation.set(-.62+fl,s*.18,s*mix(.30-.16*loose,.10,S.brace)+fl); g.userData.h.rotation.set(.34+.14*f+fl*1.2,-s*.10,-s*(.16+.10*f)+fl*.7)});
   /* air */
-  const p=dg.attributes.position.array, len=cl(S.v*.028,.02,2.6); streak.material.opacity=live?cl(f*.75,0,.6):0;
+  const p=dg.attributes.position.array, len=cl(S.v*.028,.02,4); streak.material.opacity=live?cl(f*.75,0,.6):0;
   for(let i=0;i<NS;i++){const d=dust[i]; let y=((d[1]-S.y)%50+50)%50-45, x=((d[0]-S.x)%18+27)%18-9, z=((d[2]-S.z)%18+27)%18-9; if(Math.hypot(x,z)<1.6)x+=2.4; const o=i*6; p[o]=p[o+3]=S.x+x;p[o+1]=S.y+y;p[o+4]=S.y+y+len;p[o+2]=p[o+5]=S.z+z} dg.attributes.position.needsUpdate=true;
-  ring.visible=live&&S.since>.8; if(ring.visible){dir.set(S.vx,-Math.max(S.v,18),S.vz).normalize();ring.position.copy(cam.position).addScaledVector(dir,4);ring.quaternion.copy(cam.quaternion);ring.scale.setScalar(half*.9)}
+  ring.visible=live&&S.since>.8&&!flip; if(ring.visible){dir.set(S.vx,-Math.max(S.v,18),S.vz).normalize();ring.position.copy(cam.position).addScaledVector(dir,4);ring.quaternion.copy(cam.quaternion);ring.scale.setScalar(half*.9)}
   if(live||S.mode==='catch')$('depth').textContent=Math.max(0,Math.round(-S.y)).toLocaleString()+' m';
   R3.render(scene,cam);
 }
