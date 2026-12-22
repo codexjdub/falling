@@ -195,23 +195,79 @@ const quilt=new T.Mesh(new T.PlaneGeometry(44,44,110,110).rotateX(-Math.PI/2),ne
     gl_FragColor=vec4(mix(col,fogc,smoothstep(30.,330.,dep)),1.);}`}));
 quilt.frustumCulled=false; scene.add(quilt);
 
-/* ---------- ledge, slippers, arms, and what falls with you ---------- */
+/* ---------- ledge, body, and what falls with you ---------- */
 const L=c=>new T.MeshLambertMaterial({color:c}), mesh=(g,m,x=0,y=0,z=0,sx=1,sy=1,sz=1)=>{const o=new T.Mesh(g,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);return o};
 const ball=new T.SphereGeometry(1,20,14), tube=new T.CylinderGeometry(1,1,1,16), cube=new T.BoxGeometry(1,1,1);
 const slipper=()=>{const g=new T.Group();g.add(mesh(ball,L('#fff5e2'),0,.03,0,.075,.03,.16),mesh(ball,L('#14606a'),0,.055,-.06,.078,.06,.105),mesh(ball,L('#ffcf33'),0,.115,-.08,.026,.026,.026));return g};
+/* ---------- a body: sculpted from soft shapes, then turned into a mesh ---------- */
+const len3=(x,y,z)=>Math.sqrt(x*x+y*y+z*z), smin=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25};
+/* a limb: capsule from a to b whose radius goes ra to rb; fz flattens it front to back */
+const limb=(a,b,ra,rb,fz=1)=>{const bx=b[0]-a[0],by=b[1]-a[1],bz=b[2]-a[2],l=bx*bx+by*by+bz*bz||1e-9;return(x,y,z)=>{const px=x-a[0],py=y-a[1],pz=z-a[2],h=cl((px*bx+py*by+pz*bz)/l,0,1);return len3(px-bx*h,py-by*h,(pz-bz*h)*fz)-(ra+(rb-ra)*h)}};
+const blend=(parts)=>(x,y,z)=>{let d=9;for(const[f,k]of parts){const e=f(x,y,z);d=d>8?e:smin(d,e,k)}return d};
+function sculpt(f,lo,hi,c){
+  const n=[0,1,2].map(i=>Math.ceil((hi[i]-lo[i])/c)+1),[X,Y,Z]=n,v=new Float32Array(X*Y*Z),at=(i,j,k)=>i+X*(j+Y*k),id=new Int32Array(X*Y*Z).fill(-1),P=[],N=[],I=[];
+  for(let K=0;K<Z;K+=5)for(let J=0;J<Y;J+=5)for(let I0=0;I0<X;I0+=5){const far=f(lo[0]+(I0+2)*c,lo[1]+(J+2)*c,lo[2]+(K+2)*c),skip=Math.abs(far)>c*7;for(let k=K;k<Math.min(K+5,Z);k++)for(let j=J;j<Math.min(J+5,Y);j++)for(let i=I0;i<Math.min(I0+5,X);i++)v[at(i,j,k)]=skip?far:f(lo[0]+i*c,lo[1]+j*c,lo[2]+k*c)}
+  const E=[];for(let a=0;a<8;a++)for(const b of[1,2,4])if(!(a&b))E.push([a,a|b]);
+  for(let k=0;k<Z-1;k++)for(let j=0;j<Y-1;j++)for(let i=0;i<X-1;i++){
+    let m=0,sx=0,sy=0,sz=0; for(const[a,b]of E){const A=v[at(i+(a&1),j+(a>>1&1),k+(a>>2))],B=v[at(i+(b&1),j+(b>>1&1),k+(b>>2))];if(A<0===B<0)continue;const t=A/(A-B);sx+=(a&1)+t*((b&1)-(a&1));sy+=(a>>1&1)+t*((b>>1&1)-(a>>1&1));sz+=(a>>2)+t*((b>>2)-(a>>2));m++}
+    if(!m)continue; const x=lo[0]+(i+sx/m)*c,y=lo[1]+(j+sy/m)*c,z=lo[2]+(k+sz/m)*c,e=c*.6,gx=f(x+e,y,z)-f(x-e,y,z),gy=f(x,y+e,z)-f(x,y-e,z),gz=f(x,y,z+e)-f(x,y,z-e),g=len3(gx,gy,gz)||1;
+    id[at(i,j,k)]=P.length/3;P.push(x,y,z);N.push(gx/g,gy/g,gz/g)}
+  for(let k=1;k<Z-1;k++)for(let j=1;j<Y-1;j++)for(let i=1;i<X-1;i++){const o=v[at(i,j,k)]<0;
+    const q=(on,a,b,c2,d)=>{if(on===o)return;const[r,s,t,u]=[a,b,c2,d].map(w=>id[at(...w)]);if(r<0||s<0||t<0||u<0)return;o?I.push(r,s,t,r,t,u):I.push(r,t,s,r,u,t)};
+    q(v[at(i+1,j,k)]<0,[i,j-1,k-1],[i,j,k-1],[i,j,k],[i,j-1,k]);q(v[at(i,j+1,k)]<0,[i-1,j,k-1],[i-1,j,k],[i,j,k],[i,j,k-1]);q(v[at(i,j,k+1)]<0,[i-1,j-1,k],[i,j-1,k],[i,j,k],[i-1,j,k])}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('normal',new T.Float32BufferAttribute(N,3));g.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(P.length/3*2),2));g.setIndex(I);return g;
+}
+/* two flat tones and a soft dark edge, to sit with the painted walls; cloth and fingers move in the wind */
+const AIR={t:{value:0},wind:{value:0}};
+const cel=(c,o={})=>new T.ShaderMaterial({side:o.cloth?T.DoubleSide:T.FrontSide,extensions:{derivatives:true},uniforms:{t:AIR.t,wind:AIR.wind,c:{value:new T.Color(c)},c2:{value:new T.Color(o.c2||c)},n:{value:o.stripes||0},cloth:{value:o.cloth||0},soft:{value:o.soft||0}},
+  vertexShader:`uniform float t,wind,cloth,soft;varying vec3 vn,vp;varying vec2 u;void main(){vec3 p=position;u=uv;
+    if(cloth>0.){float a=uv.x*6.2832;p+=normal*(sin(p.y*34.+t*26.+a*2.)*.55+sin(p.y*61.-t*37.+a*3.)*.3)*cloth*wind;}
+    if(soft>0.){float k=max(0.,p.y-.085);p.z+=k*k*soft*(.9+.5*sin(t*19.+p.x*55.)*.8)*wind;}
+    vn=normalMatrix*normal;vec4 m=modelViewMatrix*vec4(p,1.);vp=m.xyz;gl_Position=projectionMatrix*m;}`,
+  fragmentShader:`uniform vec3 c,c2;uniform float n,cloth;varying vec3 vn,vp;varying vec2 u;void main(){vec3 N=normalize(vn);vec3 col=c;
+    if(n>0.){float q=abs(fract(u.x*n)-.5),w=fwidth(u.x*n);w=w>.4?.02:w;col=mix(c2,c,smoothstep(.27-w,.27+w,q));}if(cloth>0.&&u.y<.055)col=c2;
+    float inside=0.;if(!gl_FrontFacing){N=-N;inside=1.;}
+    float d=dot(N,normalize(vec3(-.45,.62,.64))),e=1.-abs(dot(N,normalize(-vp)));
+    vec3 sh=col*vec3(.70,.56,.64);col=mix(sh,col,smoothstep(.02,.34,d));col+=smoothstep(.86,.98,d)*.06;col=mix(col,sh*.62,smoothstep(.74,1.,e)*.7);
+    if(cloth>0.)col*=1.-.16*smoothstep(.1,.9,sin(u.y*46.+sin(u.x*19.)*1.6))*smoothstep(.06,.2,u.y);
+    if(inside>.5)col=c2*.38;gl_FragColor=vec4(col,1.);}`});
+const SKIN='#c98a62', NAIL='#f0c3a4';
+/* a cloth tube from its hem (y=0) back along -y; shut rounds off the far end */
+function tubeCloth(L,r0,r1,fold,mat,shut=0){const S1=44,S2=36,P=[],N=[],U=[],I=[];for(let j=0;j<=S2;j++)for(let i=0;i<=S1;i++){const v=j/S2,a=i/S1*6.2832,r=mix(r0,r1,Math.pow(v,.7))+fold*(Math.sin(a*3+v*7)*.5+Math.sin(v*21+Math.sin(a)*2)*.6)*(v<.05?.15:1)+(v<.055?.0035:0),e=shut&&v>1-shut?Math.sqrt(Math.max(0,1-((v-1+shut)/shut)**2)):1;P.push(Math.cos(a)*r*e,-v*L,Math.sin(a)*r*e);N.push(Math.cos(a),0,Math.sin(a));U.push(i/S1,v);if(j<S2&&i<S1){const k=j*(S1+1)+i;I.push(k,k+1,k+S1+1,k+1,k+S1+2,k+S1+1)}}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();return new T.Mesh(g,mat)}
+const nail=(dir,at,r,up,m)=>{const y=new T.Vector3(...dir).normalize(),u=new T.Vector3(...up),z=u.clone().addScaledVector(y,-u.dot(y)).normalize(),x=new T.Vector3().crossVectors(y,z),g=ball.clone();g.scale(r*.64,r*.98,r*.30);
+  g.applyMatrix4(new T.Matrix4().makeBasis(x,y,z).setPosition(new T.Vector3(...at).addScaledVector(z,r*.80)));return new T.Mesh(g,m)};
+/* one hand and one foot are sculpted, then mirrored for the other side */
+const hand=(()=>{ /* right hand: fingers up, back of the hand toward +z, thumb toward -x */
+  const g=new T.Group(),m=cel(SKIN,{soft:1.9}),nm=cel(NAIL,{soft:1.9}),parts=[],nails=[];
+  const F=[[-.0325,.088,.25,.044,.028,.019,.0106],[-.0108,.0955,.07,.050,.032,.020,.0109],[.0112,.0910,-.11,.046,.029,.020,.0104],[.0315,.0790,-.33,.034,.021,.018,.0092]]; /* x, y, splay, three bones, radius */
+  parts.push([limb([0,-.05,-.002],[0,.010,0],.0255,.0250,1.2),.01]);
+  for(const q of F)parts.push([limb([q[0]*.55,.012,-.001],[q[0],q[1],0],.0200,.0135,1.15),.026]);
+  parts.push([limb([-.018,.020,-.008],[-.034,.052,-.010],.0190,.0150),.024],[limb([.022,.018,-.008],[.027,.060,-.008],.0175,.0130),.022]);
+  for(const q of F){let p=[q[0],q[1],0],a=q[2],b=-.06,r=q[6];
+    for(let i=0;i<3;i++){const l=q[3+i],d=[-Math.sin(a)*Math.cos(b),Math.cos(a)*Math.cos(b),-Math.sin(b)],e=p.map((v,k)=>v+d[k]*l),r2=r*(i===2?.84:.94);parts.push([limb(p,e,r,r2),i?.004:.013]);if(i===2)nails.push([d,e.map((v,k)=>v-d[k]*r2*.35),r2,0]);p=e;r=r2;a*=.93;b+=.13}}
+  const th=[[-.022,.024,-.006],[-.052,.050,-.008],[-.080,.074,-.004],[-.099,.096,.002]],tr=[.0175,.0148,.0126,.0100]; for(let i=0;i<3;i++)parts.push([limb(th[i],th[i+1],tr[i],tr[i+1]),i?.004:.024]);
+  nails.push([[-.65,.75,.2],[-.0965,.0935,.0015],tr[3],-.25]);
+  g.add(new T.Mesh(sculpt(blend(parts),[-.130,-.08,-.042],[.092,.225,.050],.0029),m)); for(const[d,p,r,x]of nails)g.add(nail(d,p,r,[x,0,1],nm)); return g})();
+const foot=(()=>{ /* right foot: toes toward -z, big toe on the -x side */
+  const g=new T.Group(),nm=cel(NAIL),parts=[[limb([.004,.036,.100],[-.013,.029,-.050],.0335,.0300),.01],[limb([.008,.030,.090],[.026,.021,-.034],.0270,.0205),.022],[limb([0,.056,.060],[-.006,.038,-.030],.0320,.0215),.025],[limb([0,.050,.082],[.002,.200,.095],.0345,.0390),.030],[limb([-.026,.066,.078],[-.026,.066,.079],.0140,.0140),.018],[limb([.030,.060,.084],[.030,.060,.085],.0135,.0135),.018]];
+  const toes=[[-.0250,.0205,-.074,-.0270,.0150,-.1160,.0165,.0142],[-.0030,.0185,-.080,-.0025,.0115,-.1200,.0115,.0098],[.0130,.0175,-.074,.0145,.0105,-.1105,.0105,.0090],[.0270,.0160,-.063,.0290,.0098,-.0960,.0098,.0086],[.0395,.0145,-.046,.0420,.0090,-.0770,.0092,.0080]];
+  for(const t of toes)parts.push([limb(t.slice(0,3),t.slice(3,6),t[6],t[7]),.0065]); const f=blend(parts);
+  g.add(new T.Mesh(sculpt((x,y,z)=>Math.max(f(x,y,z),-y),[-.062,-.006,-.140],[.066,.170,.150],.0032),cel(SKIN))); for(const t of toes)g.add(nail([0,-.12,-1],[t[3],t[4],t[5]+t[7]*.25],t[7],[0,1,0],nm)); return g})();
+
 const EYE=1.62, FEET={y:-EYE,z:10.95};
 const tiles=(()=>{const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');x.fillStyle='#8f2f3f';x.fillRect(0,0,256,256);
   for(let i=0;i<2;i++)for(let j=0;j<2;j++){x.fillStyle=(i+j)%2?'#f0b184':'#a83c48';x.fillRect(i*128+3,j*128+3,122,122);x.fillStyle=(i+j)%2?'#d98f68':'#c65a5c';x.beginPath();x.arc(i*128+64,j*128+64,17,0,7);x.fill()}
   const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(12.5,4);t.offset.x=.25;t.anisotropy=R3.capabilities.getMaxAnisotropy();return t})();
 const ledge=new T.Group(); ledge.add(mesh(cube,new T.MeshLambertMaterial({map:tiles}),0,-.09,1.03,7,.18,2.3),mesh(cube,L('#fff0d6'),0,-.085,-.13,7.04,.2,.07),mesh(cube,L('#14606a'),0,-.42,1.1,6.6,.5,2.1));
-for(const s of[-1,1]){const o=slipper();o.scale.setScalar(1.25);o.position.set(s*.13,0,.1);o.rotation.y=-s*.1;ledge.add(o)} ledge.position.set(0,FEET.y,FEET.z); scene.add(ledge);
+/* pajama legs lean with you; the feet stay put, toes over the edge */
+const legs=new T.Group(), pajama=o=>cel('#fff5e2',{c2:'#2f6fb5',...o}); legs.position.set(0,.115,.085); ledge.add(legs);
+for(const s of[-1,1]){const f=foot.clone(),l=tubeCloth(1.02,.074,.112,.005,pajama({stripes:12,cloth:.003}),.22); f.scale.set(s*1.38,1.38,1.38);f.position.set(s*.118,0,-.035);f.rotation.y=-s*.10;ledge.add(f); l.rotation.set(Math.PI,0,s*.03);l.position.set(s*.122,-.005,0);legs.add(l)}
+{const b=new T.Mesh(new T.SphereGeometry(1,40,28),pajama({stripes:26}));b.scale.set(.22,.27,.14);b.position.set(0,1.03,.06);legs.add(b)}
+ledge.position.set(0,FEET.y,FEET.z); scene.add(ledge);
 
-const stripe=(()=>{const c=document.createElement('canvas');c.width=64;c.height=8;const x=c.getContext('2d');x.fillStyle='#fff5e2';x.fillRect(0,0,64,8);x.fillStyle='#2f6fb5';for(let i=0;i<4;i++)x.fillRect(i*16,0,7,8);const t=new T.CanvasTexture(c);t.wrapS=T.RepeatWrapping;t.repeat.set(3,1);return t})();
-const skinM=L('#b57752'), arms=[-1,1].map(s=>{
-  const g=new T.Group(), sl=new T.Mesh(new T.CylinderGeometry(.1,.15,.95,20),new T.MeshLambertMaterial({map:stripe})); sl.position.y=-.5;
-  g.add(sl,mesh(tube,L('#2f6fb5'),0,-.03,0,.108,.06,.108),mesh(tube,skinM,0,.03,0,.05,.12,.05),mesh(ball,skinM,0,.15,0,.075,.095,.035));
-  for(let i=0;i<4;i++){const f=mesh(tube,skinM,(i-1.5)*.037,.275-Math.abs(i-1.4)*.012,0,.0165,.13,.0165);f.rotation.z=-(i-1.5)*.13;g.add(f,mesh(ball,skinM,(i-1.5)*.046,.34-Math.abs(i-1.4)*.012,0,.0165,.0165,.0165))}
-  const th=mesh(tube,skinM,-s*.095,.16,0,.019,.12,.019);th.rotation.z=s*.75;g.add(th); g.userData.s=s; cam.add(g); return g});
+const arms=[-1,1].map(s=>{const g=new T.Group(),h=hand.clone(),fore=new T.Mesh(new T.CylinderGeometry(.027,.034,.22,20),cel(SKIN)); h.scale.x=s; fore.position.y=-.105; fore.scale.z=.85;
+  g.add(h,fore,tubeCloth(.80,.049,.098,.0045,pajama({stripes:13,cloth:.0055}))); g.userData={s,h}; cam.add(g); return g});
 
 const pals=[()=>{const g=new T.Group();g.add(mesh(ball,L('#fff'),0,0,0,.55,.17,.38),mesh(cube,L('#fff'),0,0,0,.8,.13,.52));return g},()=>{const g=slipper();g.scale.setScalar(3);return g},
   ()=>{const g=new T.Group(),r=L('#e8434f');g.add(mesh(tube,r,0,0,0,.3,.18,.3),mesh(tube,L('#fff'),0,.02,0,.25,.18,.25),mesh(cube,L('#222'),0,.12,-.08,.03,.02,.18),mesh(cube,L('#222'),.06,.12,0,.14,.02,.03),mesh(ball,r,-.2,0,-.28,.1,.08,.1),mesh(ball,r,.2,0,-.28,.1,.08,.1));return g},
@@ -343,8 +399,10 @@ function draw(dt){
   const U=quilt.material.uniforms; U.at.value.set(S.x,S.z); U.pull.value=S.pull; U.hole.value=torn?S.tear:0; U.time.value=S.t;
   /* arms: weightless arms drift up into view */
   const rise=S.mode==='ledge'?cl((S.th-.75)/.5,0,1):1, sc=half/.78, asp=Math.min(cam.aspect,1.9);
-  arms.forEach(g=>{const s=g.userData.s,fl=n(23+s*3,37)*(.012+.05*f*f)*(calm?.2:1),lag=S.vx*.004; g.visible=rise>.01;
-    g.scale.setScalar(sc*cl(asp*.95,.55,1)); g.position.set(s*half*asp*.80-lag*half,(-.62+.22*rise+(rise-1)*1.1+Math.sin(S.t*1.7+s)*.02)*half-S.vz*-.003*half,-1.05); g.rotation.set(-.55+fl*2,s*.35,-s*(.12+.25*cl(1-f,0,1))+fl*1.5)});
+  AIR.t.value=S.t; AIR.wind.value=S.mode==='fall'?cl(.12+f*1.1,0,1.2)*(calm?.4:1):.05; legs.rotation.x=.33-S.th;
+  arms.forEach(g=>{const s=g.userData.s,fl=n(9+s*2,14)*(.015+.035*f)*(calm?.3:1),lag=S.vx*.004,loose=cl(1-f,0,1); g.visible=rise>.01;
+    g.scale.setScalar(1.78*sc*cl(asp*.95,.62,1)); g.position.set(s*half*asp*.70-lag*half,(-.50+.10*rise+(rise-1)*1.1+Math.sin(S.t*1.7+s)*.02)*half+S.vz*.003*half,-1.05);
+    g.rotation.set(-.62+fl,s*.18,s*(.30-.16*loose)+fl); g.userData.h.rotation.set(.34+.14*f+fl*1.2,-s*.10,-s*(.16+.10*f)+fl*.7)});
   /* air */
   const p=dg.attributes.position.array, len=cl(S.v*.028,.02,2.6); streak.material.opacity=live?cl(f*.75,0,.6):0;
   for(let i=0;i<NS;i++){const d=dust[i]; let y=((d[1]-S.y)%50+50)%50-45, x=((d[0]-S.x)%18+27)%18-9, z=((d[2]-S.z)%18+27)%18-9; if(Math.hypot(x,z)<1.6)x+=2.4; const o=i*6; p[o]=p[o+3]=S.x+x;p[o+1]=S.y+y;p[o+4]=S.y+y+len;p[o+2]=p[o+5]=S.z+z} dg.attributes.position.needsUpdate=true;
