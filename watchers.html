@@ -17,6 +17,9 @@ p{margin:0}
 #title{position:fixed;inset:0 0 auto 0;padding:22px 24px 90px;background:linear-gradient(#16060ce6,#16060c99 55%,#16060c00);pointer-events:none;transition:opacity .5s}
 #title p{margin-top:8px;max-width:36ch;text-wrap:balance;font-size:17px}
 #title h1{max-width:9ch}
+#other{display:inline-flex;align-items:center;min-height:44px;color:inherit;font-weight:700;text-underline-offset:4px;text-decoration-thickness:2px;pointer-events:auto}
+#other:hover{color:var(--hot)}
+#title.off #other{pointer-events:none}
 .off{opacity:0;visibility:hidden}
 nav{position:fixed;top:18px;right:16px;display:flex;gap:8px;z-index:3;transition:opacity .4s}
 button{font:700 16px/1 Figtree,system-ui,sans-serif;min-height:44px;padding:0 18px;border:0;border-radius:22px;background:var(--paper);color:var(--ink);cursor:pointer}
@@ -45,7 +48,7 @@ button:hover{background:#fff}
 </head>
 <body>
 <canvas id="c" aria-label="Falling game"></canvas>
-<header id="title"><h1>The watchers</h1><p>You are asleep. Everyone is at their window.</p></header>
+<header id="title"><h1>The watchers</h1><p>You are asleep. Everyone is at their window.</p><a id="other" href="index.html">Or go back to Before you wake</a></header>
 <nav id="nav"><button id="snd" aria-pressed="true">Sound on</button><button id="tun" aria-expanded="false">Tune</button></nav>
 <div id="depth" class="off">0 m</div>
 <div id="hint" role="status">Opening the window</div>
@@ -322,14 +325,14 @@ function wake(){
 }
 
 /* ---------- input ---------- */
-const ui=e=>e.target.closest&&e.target.closest('button,#tune,#woke');
+const ui=e=>e.target.closest&&e.target.closest('a,button,#tune,#woke');
 addEventListener('pointerdown',e=>{ if(ui(e))return; sound(); panel(false); held=true; if(e.pointerType!=='mouse'){touchAt={x:e.clientX,y:e.clientY};stick={x0:e.clientX,y0:e.clientY,x:0,y:0}} else stick=null; aim(e)});
 const aim=e=>{ if(e.pointerType==='mouse'){const r=Math.min(innerWidth,innerHeight)*.36;mouse={x:cl((e.clientX-innerWidth/2)/r,-1,1),y:cl((e.clientY-innerHeight/2)/r,-1,1)}} else {touchAt={x:e.clientX,y:e.clientY}; if(stick){stick.x=cl((e.clientX-stick.x0)/64,-1,1);stick.y=cl((e.clientY-stick.y0)/64,-1,1)}}};
 addEventListener('pointermove',aim);
 for(const n of['pointerup','pointercancel'])addEventListener(n,()=>{held=false;if(stick)stick.x=stick.y=0}); addEventListener('blur',()=>{held=false;for(const k in keys)keys[k]=0});
 addEventListener('contextmenu',e=>{if(e.target.id==='c')e.preventDefault()});
 const KEY={ArrowLeft:'l',KeyA:'l',ArrowRight:'r',KeyD:'r',ArrowUp:'u',KeyW:'u',ArrowDown:'d',KeyS:'d'};
-addEventListener('keydown',e=>{ if(/INPUT|BUTTON/.test(e.target.tagName))return; if(e.code==='Space'||e.code==='Enter'){e.preventDefault();sound();held=true} if(KEY[e.code]){e.preventDefault();keys[KEY[e.code]]=1} if(e.code==='KeyM')$('snd').click()});
+addEventListener('keydown',e=>{ if(/^(A|INPUT|BUTTON)$/.test(e.target.tagName))return; if(e.code==='Space'||e.code==='Enter'){e.preventDefault();sound();held=true} if(KEY[e.code]){e.preventDefault();keys[KEY[e.code]]=1} if(e.code==='KeyM')$('snd').click()});
 addEventListener('keyup',e=>{if(e.code==='Space'||e.code==='Enter')held=false;if(KEY[e.code])keys[KEY[e.code]]=0});
 document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
 $('again').onclick=()=>{if(performance.now()>guard){$('again').blur();sound();ledgeUp()}};
