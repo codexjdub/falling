@@ -497,7 +497,7 @@ function ragdoll(h){
       for(const a of['x','z'])if(Math.abs(q[a])>W-R){const s=Math.sign(q[a]);q[a]=s*(W-R);if(k===0&&v[i][a]*s>1)hits.push([i,a==='x'?-s:0,0,a==='z'?-s:0,null])}
       for(const r of near){const g=r.near(q.x,q.z); if(g>=R)continue; const top=r.y+(g===0?r.top(q.x,q.z):Math.min(r.top(q.x,q.z),.1))-(r.dip||0);
         if(q.y>top+R||q.y<top-r.thick-R)continue;
-        if(g===0||q.y>top-.02){const pen=top+R-q.y;if(q.y>top-r.thick*.75||r!==d.row){if(g===0){q.y+=Math.min(pen,.4);hits.push([i,0,1,0,r])}}else{q.y=top-r.thick-R;hits.push([i,0,-1,0,r])}}
+        if(g===0||q.y>top-.02){const pen=top+R-q.y;if(q.y>top-r.thick*.75||r!==d.row){if(g===0){q.y+=pen<.3?pen:.012;hits.push([i,0,1,0,r])}}else{q.y=top-r.thick-R;hits.push([i,0,-1,0,r])}}
         else{const e=.03,gx=r.near(q.x+e,q.z)-r.near(q.x-e,q.z),gz=r.near(q.x,q.z+e)-r.near(q.x,q.z-e),l=Math.hypot(gx,gz)||1;q.x+=gx/l*(R-g);q.z+=gz/l*(R-g);hits.push([i,gx/l,0,gz/l,r])}}}
   }
   for(let i=0;i<p.length;i++){vz.copy(v[i]);v[i].subVectors(p[i],o[i]).multiplyScalar(1/h);o[i].copy(vz)} /* o now holds the speed before the hit */
@@ -506,7 +506,7 @@ function ragdoll(h){
     if(pre<-3&&d.t-d.tick>.09){d.tick=d.t;const hard=cl(-pre/16,.15,1);thump(hard,ny?58:74);if(d.first&&S.mode==='crash'){S.kick=Math.max(S.kick,hard*.9);burst(p[i].x,p[i].y-.05,p[i].z,Math.round(hard*12),DUST[PAL[S.zone%5].kind][0],3,.03)}}
     if(!d.first&&r){d.cx+=p[i].x;d.cz+=p[i].z;d.cn++;d.hit=r} }
   if(!d.first&&d.row&&!d.cn&&(d.wait+=h)>.05){d.cx=d.p[0].x-(d.ex||0)*.4;d.cz=d.p[0].z-(d.ez||0)*.4;d.cn=1;d.hit=d.row;d.land=1}
-  const mid=com(va,v).clone(); for(const q of v){q.sub(mid);const l=q.length();if(l>9)q.multiplyScalar(9/l);q.add(mid)} /* no limb whips faster than a real one could */
+  const mid=com(va,v).clone(), over=Math.max(0,mid.y-8.5); for(const q of v){q.sub(mid);const l=q.length();if(l>9)q.multiplyScalar(9/l);q.add(mid);q.y-=over} /* no limb whips faster than a real one could */
   /* the first blow, once the body has flattened against it */
   if(!d.first&&d.cn&&(d.land=(d.land||0)+h)>.035){ d.first=true; d.land=0; const r=d.hit, c=com(new T.Vector3(),p), cv=com(new T.Vector3(),v), on=r.near(c.x,c.z)===0, k=PAL[S.zone%5].kind, X=d.cx/d.cn, Z=d.cz/d.cn, m=r.vel?r.vel(c.x,c.z):[0,0], up=on?r.bounce(c.x,c.z):-3;
     v.forEach(q=>{q.sub(cv);const l=q.length();if(l>3)q.multiplyScalar(3/l);q.x+=cv.x*.45+m[0]*.9;q.z+=cv.z*.45+m[1]*.9;q.y+=up});
