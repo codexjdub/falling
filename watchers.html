@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The watchers</title>
+<meta name="claude:search" content="A slow, uneasy first-person falling game set in a dream. The player stands barefoot on a ledge above a dark courtyard with a silhouetted figure in every lit window, and the figures lean when the player leans. After a long lean the player falls, steers past a few bridges and floors, and wakes on impact. Dark wine reds, a low drone and a heartbeat, with sliders for tuning the fall. A horror-tinged endless faller, a companion to Before you wake.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;700&family=Young+Serif&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#2b0d1d;--paper:#fff8ec;--hot:#ffcf33}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#3a1420;color:var(--paper);font:500 16px/1.45 Figtree,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+h1,h2{font:400 clamp(36px,8vw,52px)/1.05 "Young Serif",Georgia,serif;margin:0;text-wrap:balance}
+p{margin:0}
+#title{position:fixed;inset:0 0 auto 0;padding:22px 24px 90px;background:linear-gradient(#16060ce6,#16060c99 55%,#16060c00);pointer-events:none;transition:opacity .5s}
+#title p{margin-top:8px;max-width:36ch;text-wrap:balance;font-size:17px}
+#title h1{max-width:9ch}
+.off{opacity:0;visibility:hidden}
+nav{position:fixed;top:18px;right:16px;display:flex;gap:8px;z-index:3;transition:opacity .4s}
+button{font:700 16px/1 Figtree,system-ui,sans-serif;min-height:44px;padding:0 18px;border:0;border-radius:22px;background:var(--paper);color:var(--ink);cursor:pointer}
+button:hover{background:#fff}
+:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+#hint,#depth{position:fixed;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);border-radius:26px;pointer-events:none;white-space:nowrap}
+#hint{bottom:max(26px,env(safe-area-inset-bottom));padding:13px 22px;font-weight:700;transition:opacity .35s}
+@media(min-aspect-ratio:7/10){#hint.side{left:min(50% + 17vh,100% - 177px);transform:none}}
+#depth{top:18px;padding:9px 18px;font:400 24px/1.1 "Young Serif",Georgia,serif;font-variant-numeric:tabular-nums}
+#woke{position:fixed;inset:0;background:#1d2b45;display:grid;align-content:center;padding:24px max(24px,9vw);z-index:2}
+#woke svg{position:absolute;inset:0;width:100%;height:100%}
+#woke>div{position:relative}
+#woke strong{display:block;font:400 clamp(64px,17vw,132px)/1 "Young Serif",Georgia,serif;margin:14px 0 10px;font-variant-numeric:tabular-nums}
+#woke p{font-size:17px;margin-bottom:26px}
+#woke[hidden],#tune[hidden]{display:none}
+#again{background:var(--hot)}
+#tune{position:fixed;z-index:4;right:16px;top:72px;width:min(340px,calc(100vw - 32px));max-height:calc(100% - 90px);overflow:auto;background:var(--paper);color:var(--ink);border-radius:18px;padding:18px 20px 20px}
+#tune h2{font-size:24px}
+#tune label{display:grid;grid-template-columns:1fr auto;margin-top:12px;font-weight:700;font-size:15px}
+#tune input[type=range]{grid-column:1/-1;width:100%;height:32px;margin:0;accent-color:#c23a34}
+#tune output{font-weight:500;font-variant-numeric:tabular-nums}
+#tune .chk{grid-template-columns:24px 1fr;gap:10px;align-items:center;min-height:44px}
+#tune .chk input{width:22px;height:22px;margin:0;accent-color:#c23a34}
+#tune button{background:var(--ink);color:var(--paper);margin-top:8px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Falling game"></canvas>
+<header id="title"><h1>The watchers</h1><p>You are asleep. Everyone is at their window.</p></header>
+<nav id="nav"><button id="snd" aria-pressed="true">Sound on</button><button id="tun" aria-expanded="false">Tune</button></nav>
+<div id="depth" class="off">0 m</div>
+<div id="hint" role="status">Opening the window</div>
+<section id="tune" hidden aria-label="Tune the fall">
+  <h2>Tune the fall</h2>
+  <div id="knobs"></div>
+  <label class="chk"><input type="checkbox" id="steady"><span>Steady camera (no shake, roll or stretch)</span></label>
+  <button id="reset">Reset</button>
+</section>
+<section id="woke" hidden>
+  <svg viewBox="0 0 1000 700" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><path fill="#2c3f63" d="M520 60 900 0l70 420-390 90z"/><path fill="none" stroke="#1d2b45" stroke-width="16" d="m705 20 72 460M545 285l400-75"/><path fill="#1d2b45" d="M640 480c2-84 34-112 76-122v-24a48 60 0 1 1 42 0v24c42 8 72 34 82 100z"/><path fill="#16213a" d="M0 610q500-60 1000 10v80H0z"/></svg>
+  <div><h2>You woke up</h2><strong id="far">0 m</strong><p id="stats"></p><button id="again">Fall again</button></div>
+</section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), cl=(x,a,b)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t, rnd=(a,b)=>a+Math.random()*(b-a), T=window.THREE;
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('byw-watchers-'+k))??d}catch(e){return d}}, save=(k,v)=>{try{localStorage.setItem('byw-watchers-'+k,JSON.stringify(v))}catch(e){}};
+
+/* ---------- things to tune ---------- */
+const KNOBS=[
+  ['lean','Time to lean out',3,15,.5,7,v=>v.toFixed(1)+' s'],
+  ['g','Gravity',.5,2,.05,1,v=>v.toFixed(2)+'×'],
+  ['top','Top speed',.5,1.6,.05,1,v=>v.toFixed(2)+'×'],
+  ['hush','Silence after the step',0,5,.1,2.4,v=>v.toFixed(1)+' s'],
+  ['stretch','View stretch',0,1.5,.05,1,v=>Math.round(v*100)+'%'],
+  ['shake','Shake',0,2,.05,1,v=>Math.round(v*100)+'%'],
+  ['gap','Room between floors',.6,2,.05,1,v=>v.toFixed(2)+'×']];
+const tune=Object.assign(Object.fromEntries(KNOBS.map(k=>[k[0],k[5]])),load('tune',{}));
+let steady=load('steady',matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/* ---------- world constants ---------- */
+const W=13, BODY=.5, EDGE=11.4, FLOOR=4, WALLH=1100;
+const PAL=[ /* who: 0 a figure in every window, 1 only eyes in the dark, 2 nobody; near: how close they stand to the glass */
+ {fog:'#16060c',wall:'#5a2231',trim:'#7d3a49',glass:'#1c0a12',lit:'#f3dca6',ob:'#241019',rim:'#f3dca6',who:0,near:1},
+ {fog:'#04100e',wall:'#1b4a43',trim:'#347065',glass:'#061613',lit:'#dfe8b4',ob:'#0b2520',rim:'#dfe8b4',who:0,near:1.22},
+ {fog:'#05060f',wall:'#222b52',trim:'#3a4679',glass:'#070916',lit:'#f4efe2',ob:'#0d1126',rim:'#b9c3ee',who:1,near:1.1},
+ {fog:'#1a1206',wall:'#6b4a1e',trim:'#8d672f',glass:'#2a1a08',lit:'#fff1c4',ob:'#2c1c08',rim:'#fff1c4',who:2,near:1},
+ {fog:'#120002',wall:'#450a10',trim:'#74161c',glass:'#0a0001',lit:'#ff6a50',ob:'#1d0306',rim:'#ff6a50',who:0,near:1.5}];
+const zoneSpec=n=>({len:Math.min(900+n*150,1500), g:Math.min(12+n,17)*tune.g, vt:Math.min(60+n*6,92)*tune.top, gap:2*Math.max(1.9-n*.22,.95)*tune.gap, hole:Math.max(10.5-n*.7,7.2)});
+
+/* ---------- renderer ---------- */
+let R3;
+try{R3=new T.WebGLRenderer({canvas:$('c'),antialias:true})}catch(e){$('hint').textContent='This game needs WebGL, which is off in this browser'; throw e}
+R3.setPixelRatio(Math.min(devicePixelRatio||1,innerWidth<600?1.6:2));
+const scene=new T.Scene(), cam=new T.PerspectiveCamera(76,1,.05,900);
+scene.fog=new T.Fog('#fff',45,270); scene.background=new T.Color('#fff'); scene.add(cam);
+scene.add(new T.HemisphereLight('#ffffff','#8a6070',.68)); const sun=new T.DirectionalLight('#fff',.36); sun.position.set(-3,8,2); scene.add(sun);
+const size=()=>{R3.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight}; addEventListener('resize',size); size();
+
+/* walls: drawn live, window by window, so every figure can move */
+const look={t:{value:0},base:{value:0},py:{value:0},lean:{value:0},pass:{value:0},gone:{value:new T.Vector3(-1,0,0)},who:{value:0},near:{value:1},fogc:{value:new T.Color()},wall:{value:new T.Color()},trim:{value:new T.Color()},glass:{value:new T.Color()},lit:{value:new T.Color()}};
+const walls=[[0,0,-W,0,.94],[W,0,0,-Math.PI/2,.80],[0,0,W,Math.PI,1],[-W,0,0,Math.PI/2,1]].map(([x,,z,ry,b],i)=>{
+  const m=new T.Mesh(new T.PlaneGeometry(2*W,WALLH),new T.ShaderMaterial({extensions:{derivatives:true},uniforms:{...look,id:{value:i},shade:{value:b},pu:{value:0}},
+    vertexShader:`uniform float base;varying vec2 w;varying float dep;void main(){vec4 m=modelMatrix*vec4(position,1.);w=vec2(position.x+13.,m.y-base*4.);vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}`,
+    fragmentShader:`uniform float t,base,py,lean,pass,who,near,id,shade,pu;uniform vec3 gone,fogc,wall,trim,glass,lit;varying vec2 w;varying float dep;
+      float h(vec2 p){p=mod(p,vec2(97.,389.));return fract(sin(dot(p,vec2(127.1,311.7))+id*17.3)*43758.5453);}
+      float cov(float d){return 1.-smoothstep(-.75,.75,d/max(fwidth(d),1e-4));}
+      float oval(vec2 p,vec2 r){return (length(p/r)-1.)*min(r.x,r.y);}
+      void main(){
+        const vec2 C=vec2(26./6.,4.);vec2 c=floor(w/C),q=w-(c+.5)*C,fw=max(fwidth(w),1e-4);vec2 cell=vec2(c.x,c.y+base);
+        #define BOX(px,py2,hx,hy) (smoothstep(-fw.x,fw.x,(hx)-abs(q.x-(px)))*smoothstep(-fw.y,fw.y,(hy)-abs(q.y-(py2))))
+        vec3 col=wall;col=mix(col,trim,.55*smoothstep(-fw.y,fw.y,abs(q.y)-1.86));col*=1.-.10*smoothstep(1.55,1.86,q.y);
+        col*=1.-.28*BOX(.14,-.16,1.2,1.46);col=mix(col,trim,BOX(0.,0.,1.17,1.40));
+        float r=h(cell),r2=h(cell+31.),gap=(abs(gone.x-id)<.5&&abs(gone.y-c.x)<.5&&abs(gone.z-c.y)<.5)?1.:0.;
+        vec3 room=lit*(.80+.20*smoothstep(-1.2,1.,q.y))*(.86+.14*r2);if(r2<.22)room*=1.-.22*smoothstep(.60,.64,abs(q.x));
+        if(who>.5&&who<1.5)room=glass;
+        float dy=(c.y+.5)*4.-py+20.,L=clamp(max(lean,pass*exp(-dy*dy/190.)),0.,1.);
+        float side=clamp((pu-(c.x+.5)*C.x)/7.,-1.,1.),a=-L*side*.42;
+        float size=near*(r<.13?.74:.92+.16*r2);vec2 p=vec2(q.x,q.y+1.24);p=mat2(cos(a),sin(a),-sin(a),cos(a))*p;p.y+=L*.16;p/=size*(1.+.30*L);
+        float d=min(oval(p-vec2(0.,1.45),vec2(.265,.335)),oval(p-vec2(0.,.10),vec2(.76,.94)));d=min(d,max(abs(p.x)-.115,abs(p.y-1.08)-.22));
+        if(r>.62)d=min(d,max(oval(p-vec2(0.,1.40),vec2(.37,.43)),1.05-p.y));else if(r>.48)d=min(d,oval(p-vec2(0.,1.86),vec2(.15,.13)));
+        float win=BOX(0.,0.,.99,1.22),out2=smoothstep(-fw.x,fw.x,.99+.34*L-abs(q.x))*smoothstep(-fw.y,fw.y,1.60-q.y)*smoothstep(-fw.y,fw.y,q.y+1.22);
+        col=mix(col,room,win);
+        if(who<.5&&gap<.5)col=mix(col,glass,cov(d)*mix(win,out2,step(.02,L)));
+        if(who>.5&&who<1.5){float e=min(oval(p-vec2(-.105,1.47),vec2(.052,.040)),oval(p-vec2(.105,1.47),vec2(.052,.040)));float open=step(.035,fract(t*.11+r*7.));col=mix(col,lit,cov(e)*win*open);}
+        col=mix(col,trim,BOX(0.,-1.36,1.36,.11));
+        float far=smoothstep(.16,.42,fw.y/C.y);col=mix(col,mix(wall,mix(lit,glass,who<.5?.55:who<1.5?1.:.08),.27),far);
+        gl_FragColor=vec4(mix(col*shade,fogc,smoothstep(45.,270.,dep)),1.);}`}));
+  m.position.set(x,0,z); m.rotation.y=ry; m.frustumCulled=false; scene.add(m); return m});
+
+/* flat-shaded boxes, all instanced */
+const boxG=new T.BoxGeometry(1,1,1); {const s=[.7,.82,1,.5,.76,.62],a=[]; for(const v of s)for(let i=0;i<4;i++)a.push(v,v,v); boxG.setAttribute('color',new T.Float32BufferAttribute(a,3))}
+const boxes=n=>{const m=new T.InstancedMesh(boxG,new T.MeshBasicMaterial({vertexColors:true}),n); m.setColorAt(0,new T.Color('#fff')); m.frustumCulled=false; m.count=0; scene.add(m); return m};
+const M4=new T.Matrix4(), COL=new T.Color();
+const put=(m,x,y,z,w,h,d,c)=>{if(m.count>=m.instanceMatrix.count)return; M4.makeScale(w,h,d).setPosition(x,y,z); m.setMatrixAt(m.count,M4); m.setColorAt(m.count,COL.set(c)); m.count++};
+const flush=m=>{m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true};
+const obs=boxes(1400);
+/* ---------- one stretch of the fall ---------- */
+let rows=[], quiltY=0, target={x:0,z:0};
+function build(n,top){
+  const z=zoneSpec(n), p=PAL[n%5]; rows=[]; obs.count=0; quiltY=top-z.len; target={x:0,z:0};
+  const vAt=d=>z.vt*Math.sqrt(1-Math.exp(-2*z.g*d/(z.vt*z.vt)));
+  let d=n?110:285, last='';
+  while(d<z.len-110){
+    const v=vAt(d), dt=z.gap, reach=Math.min(18*dt*.62,14), a=rnd(0,6.28), r=rnd(.45,1)*reach;
+    target={x:cl(target.x+Math.cos(a)*r,-9,9),z:cl(target.z+Math.sin(a)*r,-9,9)};
+    const kinds=n?['half','bridge','cross','hole','corner','hole']:['half','bridge','half','cross','hole']; let kind; do kind=kinds[Math.floor(Math.random()*kinds.length)];while(kind===last); last=kind;
+    rows.push(row(kind,top-d,target,z.hole,p)); d+=Math.max(v*dt,26);
+  }
+  flush(obs);
+  for(const k of['wall','trim','glass','lit'])look[k].value.set(p[k]); look.fogc.value.set(p.fog); look.who.value=p.who; look.near.value=p.near;
+  scene.fog.color.set(p.fog); scene.background.set(p.fog);
+  const q=PAL[(n+1)%5]; quilt.position.y=quiltY; quilt.visible=true; const U=quilt.material.uniforms;
+  U.pull.value=0;U.hole.value=0;U.fogc.value.set(p.fog); [q.wall,q.rim,q.ob,q.trim].forEach((c,i)=>U.pal.value[i].set(c));
+}
+function row(kind,y,t,h,p){
+  const b=[], add=(x0,x1,z0,z1)=>{x0=Math.max(x0,-W);x1=Math.min(x1,W);z0=Math.max(z0,-W);z1=Math.min(z1,W); if(x1-x0>.8&&z1-z0>.8)b.push({x0,x1,z0,z1})}, f=Math.random()<.5, H=h/2;
+  const halfX=()=>t.x>0?add(-W,t.x-H,-W,W):add(t.x+H,W,-W,W), halfZ=()=>t.z>0?add(-W,W,-W,t.z-H):add(-W,W,t.z+H,W);
+  const beam=(ax,w)=>{const c=t[ax], s=c>0?-1:1, m=c+s*(H+w/2); ax==='x'?add(m-w/2,m+w/2,-W,W):add(-W,W,m-w/2,m+w/2)};
+  if(kind==='half')f?halfX():halfZ();
+  if(kind==='bridge')beam(f?'x':'z',rnd(5,7.5));
+  if(kind==='cross'){beam('x',rnd(3.5,5));beam('z',rnd(3.5,5))}
+  if(kind==='corner'){halfX(); t.z>0?add(t.x>0?t.x-H:-W,t.x>0?W:t.x+H,-W,t.z-H):add(t.x>0?t.x-H:-W,t.x>0?W:t.x+H,t.z+H,W)}
+  if(kind==='hole'){add(-W,t.x-H,-W,W);add(t.x+H,W,-W,W);add(t.x-H,t.x+H,-W,t.z-H);add(t.x-H,t.x+H,t.z+H,W)}
+  for(const q of b){
+    const cx=(q.x0+q.x1)/2, cz=(q.z0+q.z1)/2, w=q.x1-q.x0, d=q.z1-q.z0, e=.45; put(obs,cx,y-.5,cz,w,1,d,p.ob);
+    const free=(x,z)=>Math.abs(x)<W-.1&&Math.abs(z)<W-.1&&!b.some(o=>o!==q&&x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1);
+    if(free(q.x0-.3,cz))put(obs,q.x0+e/2,y+.02,cz,e,.5,d,p.rim); if(free(q.x1+.3,cz))put(obs,q.x1-e/2,y+.02,cz,e,.5,d,p.rim);
+    if(free(cx,q.z0-.3))put(obs,cx,y+.02,q.z0+e/2,w,.5,e,p.rim); if(free(cx,q.z1+.3))put(obs,cx,y+.02,q.z1-e/2,w,.5,e,p.rim);
+    if(w>4.5&&d>4.5&&Math.random()<.6){ /* a bed: the thing that tells you how big everything is */
+      const bx=cx+rnd(-1,1)*(w/2-2.2), bz=cz+rnd(-1,1)*(d/2-2.2);
+      put(obs,bx,y+.3,bz,1.7,.5,2.5,p.trim); put(obs,bx,y+.62,bz+.35,1.6,.25,1.7,p.wall); put(obs,bx,y+.62,bz-.85,1.5,.3,.6,p.lit); put(obs,bx,y+.6,bz-1.3,1.7,1.3,.12,p.rim); put(obs,bx+1.4,y+.35,bz-.9,.6,.7,.6,p.trim);
+    }
+  }
+  return {y,b,done:false};
+}
+
+/* the quilt: from above it reads as the ground */
+const quilt=new T.Mesh(new T.PlaneGeometry(44,44,110,110).rotateX(-Math.PI/2),new T.ShaderMaterial({side:T.DoubleSide,extensions:{derivatives:true},
+  uniforms:{at:{value:new T.Vector2()},pull:{value:0},hole:{value:0},time:{value:0},fogc:{value:new T.Color()},pal:{value:[0,0,0,0].map(()=>new T.Color())}},
+  vertexShader:`uniform vec2 at;uniform float pull,time;varying vec3 w;varying float dep;
+    void main(){vec3 p=position;float d=distance(p.xz,at);float k=exp(-d*d/60.);float a=atan(p.z-at.y,p.x-at.x);
+    p.y-=pull*k;p.y+=sin(a*9.+sin(d)*.6)*.05*pull*smoothstep(.5,5.,d)*k;p.y+=sin(d*1.3-time*9.)*.03*pull*k;
+    vec4 m=modelMatrix*vec4(p,1.);w=vec3(position.x,m.y,position.z);vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}`,
+  fragmentShader:`uniform vec2 at;uniform float hole;uniform vec3 fogc,pal[4];varying vec3 w;varying float dep;
+    float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    void main(){vec2 q=w.xz-at;float a=atan(q.y,q.x);float jag=abs(fract(a*2.7)-.5)*3.2+abs(fract(a*7.3+.3)-.5)*1.1;
+    if(hole>0.&&length(q)+jag*min(hole,1.)<hole)discard;
+    vec2 g=w.xz/2.6;vec2 c=floor(g),f=fract(g);float r=h(c);vec3 col=r<.3?pal[0]:r<.55?pal[1]:r<.78?pal[2]:pal[3];
+    vec2 e=min(f,1.-f);float m=min(e.x,e.y);col*=mix(.74,1.,smoothstep(0.,.16,m));
+    if(m>.09&&m<.115&&fract((f.x+f.y)*9.)<.6)col=mix(col,vec3(1.),.6);
+    if(r>.42&&r<.7&&length(f-.5)<.2)col=pal[0];
+    vec3 n=normalize(cross(dFdx(w),dFdy(w)));if(n.y<0.)n=-n;col*=.55+.45*clamp(dot(n,normalize(vec3(-.35,.85,.3))),0.,1.)*1.12;
+    gl_FragColor=vec4(mix(col,fogc,smoothstep(45.,270.,dep)),1.);}`}));
+quilt.frustumCulled=false; scene.add(quilt);
+
+/* ---------- ledge, body, and what falls with you ---------- */
+const L=c=>new T.MeshLambertMaterial({color:c}), mesh=(g,m,x=0,y=0,z=0,sx=1,sy=1,sz=1)=>{const o=new T.Mesh(g,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);return o};
+const ball=new T.SphereGeometry(1,20,14), tube=new T.CylinderGeometry(1,1,1,16), cube=new T.BoxGeometry(1,1,1);
+const slipper=()=>{const g=new T.Group();g.add(mesh(ball,L('#fff5e2'),0,.03,0,.075,.03,.16),mesh(ball,L('#14606a'),0,.055,-.06,.078,.06,.105),mesh(ball,L('#ffcf33'),0,.115,-.08,.026,.026,.026));return g};
+/* ---------- a body: sculpted from soft shapes, then turned into a mesh ---------- */
+const len3=(x,y,z)=>Math.sqrt(x*x+y*y+z*z), smin=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25};
+/* a limb: capsule from a to b whose radius goes ra to rb; fz flattens it front to back */
+const limb=(a,b,ra,rb,fz=1)=>{const bx=b[0]-a[0],by=b[1]-a[1],bz=b[2]-a[2],l=bx*bx+by*by+bz*bz||1e-9;return(x,y,z)=>{const px=x-a[0],py=y-a[1],pz=z-a[2],h=cl((px*bx+py*by+pz*bz)/l,0,1);return len3(px-bx*h,py-by*h,(pz-bz*h)*fz)-(ra+(rb-ra)*h)}};
+const blend=(parts)=>(x,y,z)=>{let d=9;for(const[f,k]of parts){const e=f(x,y,z);d=d>8?e:smin(d,e,k)}return d};
+function sculpt(f,lo,hi,c){
+  const n=[0,1,2].map(i=>Math.ceil((hi[i]-lo[i])/c)+1),[X,Y,Z]=n,v=new Float32Array(X*Y*Z),at=(i,j,k)=>i+X*(j+Y*k),id=new Int32Array(X*Y*Z).fill(-1),P=[],N=[],I=[];
+  for(let K=0;K<Z;K+=5)for(let J=0;J<Y;J+=5)for(let I0=0;I0<X;I0+=5){const far=f(lo[0]+(I0+2)*c,lo[1]+(J+2)*c,lo[2]+(K+2)*c),skip=Math.abs(far)>c*7;for(let k=K;k<Math.min(K+5,Z);k++)for(let j=J;j<Math.min(J+5,Y);j++)for(let i=I0;i<Math.min(I0+5,X);i++)v[at(i,j,k)]=skip?far:f(lo[0]+i*c,lo[1]+j*c,lo[2]+k*c)}
+  const E=[];for(let a=0;a<8;a++)for(const b of[1,2,4])if(!(a&b))E.push([a,a|b]);
+  for(let k=0;k<Z-1;k++)for(let j=0;j<Y-1;j++)for(let i=0;i<X-1;i++){
+    let m=0,sx=0,sy=0,sz=0; for(const[a,b]of E){const A=v[at(i+(a&1),j+(a>>1&1),k+(a>>2))],B=v[at(i+(b&1),j+(b>>1&1),k+(b>>2))];if(A<0===B<0)continue;const t=A/(A-B);sx+=(a&1)+t*((b&1)-(a&1));sy+=(a>>1&1)+t*((b>>1&1)-(a>>1&1));sz+=(a>>2)+t*((b>>2)-(a>>2));m++}
+    if(!m)continue; const x=lo[0]+(i+sx/m)*c,y=lo[1]+(j+sy/m)*c,z=lo[2]+(k+sz/m)*c,e=c*.6,gx=f(x+e,y,z)-f(x-e,y,z),gy=f(x,y+e,z)-f(x,y-e,z),gz=f(x,y,z+e)-f(x,y,z-e),g=len3(gx,gy,gz)||1;
+    id[at(i,j,k)]=P.length/3;P.push(x,y,z);N.push(gx/g,gy/g,gz/g)}
+  for(let k=1;k<Z-1;k++)for(let j=1;j<Y-1;j++)for(let i=1;i<X-1;i++){const o=v[at(i,j,k)]<0;
+    const q=(on,a,b,c2,d)=>{if(on===o)return;const[r,s,t,u]=[a,b,c2,d].map(w=>id[at(...w)]);if(r<0||s<0||t<0||u<0)return;o?I.push(r,s,t,r,t,u):I.push(r,t,s,r,u,t)};
+    q(v[at(i+1,j,k)]<0,[i,j-1,k-1],[i,j,k-1],[i,j,k],[i,j-1,k]);q(v[at(i,j+1,k)]<0,[i-1,j,k-1],[i-1,j,k],[i,j,k],[i,j,k-1]);q(v[at(i,j,k+1)]<0,[i-1,j-1,k],[i,j-1,k],[i,j,k],[i-1,j,k])}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('normal',new T.Float32BufferAttribute(N,3));g.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(P.length/3*2),2));g.setIndex(I);return g;
+}
+/* two flat tones and a soft dark edge, to sit with the painted walls; cloth and fingers move in the wind */
+const AIR={t:{value:0},wind:{value:0}};
+const cel=(c,o={})=>new T.ShaderMaterial({side:o.cloth?T.DoubleSide:T.FrontSide,extensions:{derivatives:true},uniforms:{t:AIR.t,wind:AIR.wind,c:{value:new T.Color(c)},c2:{value:new T.Color(o.c2||c)},n:{value:o.stripes||0},cloth:{value:o.cloth||0},soft:{value:o.soft||0}},
+  vertexShader:`uniform float t,wind,cloth,soft;varying vec3 vn,vp;varying vec2 u;void main(){vec3 p=position;u=uv;
+    if(cloth>0.){float a=uv.x*6.2832;p+=normal*(sin(p.y*34.+t*26.+a*2.)*.55+sin(p.y*61.-t*37.+a*3.)*.3)*cloth*wind;}
+    if(soft>0.){float k=max(0.,p.y-.085);p.z+=k*k*soft*(.9+.5*sin(t*19.+p.x*55.)*.8)*wind;}
+    vn=normalMatrix*normal;vec4 m=modelViewMatrix*vec4(p,1.);vp=m.xyz;gl_Position=projectionMatrix*m;}`,
+  fragmentShader:`uniform vec3 c,c2;uniform float n,cloth;varying vec3 vn,vp;varying vec2 u;void main(){vec3 N=normalize(vn);vec3 col=c;
+    if(n>0.){float q=abs(fract(u.x*n)-.5),w=fwidth(u.x*n);w=w>.4?.02:w;col=mix(c2,c,smoothstep(.27-w,.27+w,q));}if(cloth>0.&&u.y<.055)col=c2;
+    float inside=0.;if(!gl_FrontFacing){N=-N;inside=1.;}
+    float d=dot(N,normalize(vec3(-.45,.62,.64))),e=1.-abs(dot(N,normalize(-vp)));
+    vec3 sh=col*vec3(.70,.56,.64);col=mix(sh,col,smoothstep(.02,.34,d));col+=smoothstep(.86,.98,d)*.06;col=mix(col,sh*.62,smoothstep(.74,1.,e)*.7);
+    if(cloth>0.)col*=1.-.16*smoothstep(.1,.9,sin(u.y*46.+sin(u.x*19.)*1.6))*smoothstep(.06,.2,u.y);
+    if(inside>.5)col=c2*.30;gl_FragColor=vec4(col*vec3(.86,.76,.78),1.);}`});
+const SKIN='#c98a62', NAIL='#f0c3a4';
+/* a cloth tube from its hem (y=0) back along -y; shut rounds off the far end */
+function tubeCloth(L,r0,r1,fold,mat,shut=0){const S1=44,S2=36,P=[],N=[],U=[],I=[];for(let j=0;j<=S2;j++)for(let i=0;i<=S1;i++){const v=j/S2,a=i/S1*6.2832,r=mix(r0,r1,Math.pow(v,.7))+fold*(Math.sin(a*3+v*7)*.5+Math.sin(v*21+Math.sin(a)*2)*.6)*(v<.05?.15:1)+(v<.055?.0035:0),e=shut&&v>1-shut?Math.sqrt(Math.max(0,1-((v-1+shut)/shut)**2)):1;P.push(Math.cos(a)*r*e,-v*L,Math.sin(a)*r*e);N.push(Math.cos(a),0,Math.sin(a));U.push(i/S1,v);if(j<S2&&i<S1){const k=j*(S1+1)+i;I.push(k,k+1,k+S1+1,k+1,k+S1+2,k+S1+1)}}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();return new T.Mesh(g,mat)}
+const nail=(dir,at,r,up,m)=>{const y=new T.Vector3(...dir).normalize(),u=new T.Vector3(...up),z=u.clone().addScaledVector(y,-u.dot(y)).normalize(),x=new T.Vector3().crossVectors(y,z),g=ball.clone();g.scale(r*.64,r*.98,r*.30);
+  g.applyMatrix4(new T.Matrix4().makeBasis(x,y,z).setPosition(new T.Vector3(...at).addScaledVector(z,r*.80)));return new T.Mesh(g,m)};
+/* one hand and one foot are sculpted, then mirrored for the other side */
+const hand=(()=>{ /* right hand: fingers up, back of the hand toward +z, thumb toward -x */
+  const g=new T.Group(),m=cel(SKIN,{soft:1.9}),nm=cel(NAIL,{soft:1.9}),parts=[],nails=[];
+  const F=[[-.0325,.088,.25,.044,.028,.019,.0106],[-.0108,.0955,.07,.050,.032,.020,.0109],[.0112,.0910,-.11,.046,.029,.020,.0104],[.0315,.0790,-.33,.034,.021,.018,.0092]]; /* x, y, splay, three bones, radius */
+  parts.push([limb([0,-.05,-.002],[0,.010,0],.0255,.0250,1.2),.01]);
+  for(const q of F)parts.push([limb([q[0]*.55,.012,-.001],[q[0],q[1],0],.0200,.0135,1.15),.026]);
+  parts.push([limb([-.018,.020,-.008],[-.034,.052,-.010],.0190,.0150),.024],[limb([.022,.018,-.008],[.027,.060,-.008],.0175,.0130),.022]);
+  for(const q of F){let p=[q[0],q[1],0],a=q[2],b=-.06,r=q[6];
+    for(let i=0;i<3;i++){const l=q[3+i],d=[-Math.sin(a)*Math.cos(b),Math.cos(a)*Math.cos(b),-Math.sin(b)],e=p.map((v,k)=>v+d[k]*l),r2=r*(i===2?.84:.94);parts.push([limb(p,e,r,r2),i?.004:.013]);if(i===2)nails.push([d,e.map((v,k)=>v-d[k]*r2*.35),r2,0]);p=e;r=r2;a*=.93;b+=.13}}
+  const th=[[-.022,.024,-.006],[-.052,.050,-.008],[-.080,.074,-.004],[-.099,.096,.002]],tr=[.0175,.0148,.0126,.0100]; for(let i=0;i<3;i++)parts.push([limb(th[i],th[i+1],tr[i],tr[i+1]),i?.004:.024]);
+  nails.push([[-.65,.75,.2],[-.0965,.0935,.0015],tr[3],-.25]);
+  g.add(new T.Mesh(sculpt(blend(parts),[-.130,-.08,-.042],[.092,.225,.050],.0029),m)); for(const[d,p,r,x]of nails)g.add(nail(d,p,r,[x,0,1],nm)); return g})();
+const foot=(()=>{ /* right foot: toes toward -z, big toe on the -x side */
+  const g=new T.Group(),nm=cel(NAIL),parts=[[limb([.004,.036,.100],[-.013,.029,-.050],.0335,.0300),.01],[limb([.008,.030,.090],[.026,.021,-.034],.0270,.0205),.022],[limb([0,.056,.060],[-.006,.038,-.030],.0320,.0215),.025],[limb([0,.050,.082],[.002,.200,.095],.0345,.0390),.030],[limb([-.026,.066,.078],[-.026,.066,.079],.0140,.0140),.018],[limb([.030,.060,.084],[.030,.060,.085],.0135,.0135),.018]];
+  const toes=[[-.0250,.0205,-.074,-.0270,.0150,-.1160,.0165,.0142],[-.0030,.0185,-.080,-.0025,.0115,-.1200,.0115,.0098],[.0130,.0175,-.074,.0145,.0105,-.1105,.0105,.0090],[.0270,.0160,-.063,.0290,.0098,-.0960,.0098,.0086],[.0395,.0145,-.046,.0420,.0090,-.0770,.0092,.0080]];
+  for(const t of toes)parts.push([limb(t.slice(0,3),t.slice(3,6),t[6],t[7]),.0065]); const f=blend(parts);
+  g.add(new T.Mesh(sculpt((x,y,z)=>Math.max(f(x,y,z),-y),[-.062,-.006,-.140],[.066,.170,.150],.0032),cel(SKIN))); for(const t of toes)g.add(nail([0,-.12,-1],[t[3],t[4],t[5]+t[7]*.25],t[7],[0,1,0],nm)); return g})();
+
+const EYE=1.62, FEET={y:-EYE,z:10.95};
+const tiles=(()=>{const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');x.fillStyle='#1c0a12';x.fillRect(0,0,256,256);
+  for(let i=0;i<2;i++)for(let j=0;j<2;j++){x.fillStyle=(i+j)%2?'#a8705c':'#4a1a29';x.fillRect(i*128+3,j*128+3,122,122);x.fillStyle=(i+j)%2?'#8a5548':'#642a38';x.beginPath();x.arc(i*128+64,j*128+64,17,0,7);x.fill()}
+  const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(12.5,4);t.offset.x=.25;t.anisotropy=R3.capabilities.getMaxAnisotropy();return t})();
+const ledge=new T.Group(); ledge.add(mesh(cube,new T.MeshLambertMaterial({map:tiles}),0,-.09,1.03,7,.18,2.3),mesh(cube,L('#d8bd8c'),0,-.085,-.13,7.04,.2,.07),mesh(cube,L('#33121f'),0,-.42,1.1,6.6,.5,2.1));
+/* pajama legs lean with you; the feet stay put, toes over the edge */
+const legs=new T.Group(), pajama=o=>cel('#fff5e2',{c2:'#2f6fb5',...o}); legs.position.set(0,.115,.085); ledge.add(legs);
+for(const s of[-1,1]){const f=foot.clone(),l=tubeCloth(1.02,.074,.112,.005,pajama({stripes:12,cloth:.003}),.22); f.scale.set(s*1.38,1.38,1.38);f.position.set(s*.118,0,-.035);f.rotation.y=-s*.10;ledge.add(f); l.rotation.set(Math.PI,0,s*.03);l.position.set(s*.122,-.005,0);legs.add(l)}
+{const b=new T.Mesh(new T.SphereGeometry(1,40,28),pajama({stripes:26}));b.scale.set(.22,.27,.14);b.position.set(0,1.03,.06);legs.add(b)}
+ledge.position.set(0,FEET.y,FEET.z); scene.add(ledge);
+
+const arms=[-1,1].map(s=>{const g=new T.Group(),h=hand.clone(),fore=new T.Mesh(new T.CylinderGeometry(.027,.034,.22,20),cel(SKIN)); h.scale.x=s; fore.position.y=-.105; fore.scale.z=.85;
+  g.add(h,fore,tubeCloth(.80,.049,.098,.0045,pajama({stripes:13,cloth:.0055}))); g.userData={s,h}; cam.add(g); return g});
+
+const pals=[()=>{const g=new T.Group();g.add(mesh(ball,L('#fff'),0,0,0,.55,.17,.38),mesh(cube,L('#fff'),0,0,0,.8,.13,.52));return g},()=>{const g=slipper();g.scale.setScalar(3);return g},
+  ()=>{const g=new T.Group(),r=L('#e8434f');g.add(mesh(tube,r,0,0,0,.3,.18,.3),mesh(tube,L('#fff'),0,.02,0,.25,.18,.25),mesh(cube,L('#222'),0,.12,-.08,.03,.02,.18),mesh(cube,L('#222'),.06,.12,0,.14,.02,.03),mesh(ball,r,-.2,0,-.28,.1,.08,.1),mesh(ball,r,.2,0,-.28,.1,.08,.1));return g},
+  ()=>{const g=new T.Group();g.add(mesh(cube,L('#ffcf33'),0,0,0,.5,.09,.68),mesh(cube,L('#fff'),.02,0,0,.5,.06,.64));return g}].map((f,i)=>{const o=f();scene.add(o);return Object.assign(o.userData,{o,i,v:0,on:false})});
+function toss(y,v){pals.forEach((q,i)=>{const a=i*1.57+rnd(0,1.2),r=rnd(4,7);q.o.position.set(cl(S.x*.5+Math.cos(a)*r,-10,10),y-rnd(6,12),cl(S.z*.5+Math.sin(a)*r,-10,10));q.v=v+rnd(-.6,.8);q.drag=rnd(.97,1.03);q.sx=rnd(-1.4,1.4);q.sz=rnd(-1.4,1.4);q.on=true;q.stuck=false})}
+
+/* streaks of air close to the face */
+const NS=190, dust=Array.from({length:NS},()=>[rnd(-9,9),rnd(-45,5),rnd(-9,9)]), dg=new T.BufferGeometry(); dg.setAttribute('position',new T.BufferAttribute(new Float32Array(NS*6),3));
+const streak=new T.LineSegments(dg,new T.LineBasicMaterial({color:'#fff',transparent:true,opacity:0,fog:false})); streak.frustumCulled=false; scene.add(streak);
+const ring=new T.Mesh(new T.RingGeometry(.1,.135,32),new T.MeshBasicMaterial({color:'#fff',transparent:true,opacity:.85,depthTest:false,fog:false})), ring2=new T.Mesh(new T.RingGeometry(.135,.155,32),new T.MeshBasicMaterial({color:'#2b0d1d',transparent:true,opacity:.7,depthTest:false,fog:false})); ring.add(ring2); ring.renderOrder=9; ring2.renderOrder=9; scene.add(ring);
+
+/* ---------- sound ---------- */
+let ac,A,muted=load('mute',false);
+function sound(){
+  if(ac){if(ac.state!=='running')ac.resume();return}
+  const C=window.AudioContext||window.webkitAudioContext; if(!C)return; ac=new C();
+  const out=ac.createGain(), cp=ac.createDynamicsCompressor(); out.gain.value=muted?0:.9; out.connect(cp).connect(ac.destination);
+  const nb=ac.createBuffer(1,ac.sampleRate*4,ac.sampleRate), d=nb.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  const layer=(type,f,q)=>{const s=ac.createBufferSource(),b=ac.createBiquadFilter(),g=ac.createGain();s.buffer=nb;s.loop=true;b.type=type;b.frequency.value=f;b.Q.value=q;g.gain.value=0;s.connect(b).connect(g).connect(out);s.start(0,Math.random()*3);return{f:b.frequency,g:g.gain}};
+  const tones=Array.from({length:7},()=>{const o=ac.createOscillator(),g=ac.createGain();g.gain.value=0;o.connect(g).connect(out);o.start();return{f:o.frequency,g:g.gain}});
+  const drone=ac.createGain(); drone.gain.value=0; drone.connect(out); for(const[f,v,k]of[[41,.5,'sine'],[43.6,.5,'sine'],[61.7,.16,'triangle'],[87.1,.07,'triangle']]){const o=ac.createOscillator(),g=ac.createGain();o.type=k;o.frequency.value=f;g.gain.value=v;o.connect(g).connect(drone);o.start()}
+  A={out,nb,drone:{g:drone.gain},low:layer('lowpass',160,.7),hiss:layer('bandpass',700,.7),room:layer('lowpass',260,.3),tones};
+}
+const to=(p,v,t=.05)=>p.setTargetAtTime(v,ac.currentTime,t);
+function gust(vol,pan,f0,f1,dur,type='bandpass'){ if(!A)return; const t=ac.currentTime,s=ac.createBufferSource(),b=ac.createBiquadFilter(),g=ac.createGain();s.buffer=A.nb;b.type=type;b.Q.value=.9;b.frequency.setValueAtTime(f0,t);b.frequency.exponentialRampToValueAtTime(f1,t+dur);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(vol,.0002),t+dur*.22);g.gain.exponentialRampToValueAtTime(.0001,t+dur);s.connect(b).connect(g);
+  if(ac.createStereoPanner){const p=ac.createStereoPanner();p.pan.value=cl(pan,-1,1);g.connect(p).connect(A.out)}else g.connect(A.out); s.start(t,Math.random()*3,dur+.1)}
+function thump(vol,f=58,at=0){ if(!A)return; const t=ac.currentTime+at,o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(f*1.6,t);o.frequency.exponentialRampToValueAtTime(f*.7,t+.16);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.015);g.gain.exponentialRampToValueAtTime(.0001,t+.24);o.connect(g).connect(A.out);o.start(t);o.stop(t+.3)}
+function creak(vol){ if(!A)return; const t=ac.currentTime,o=ac.createOscillator(),b=ac.createBiquadFilter(),g=ac.createGain(),d=rnd(.22,.6),f=rnd(38,70);o.type='sawtooth';o.frequency.setValueAtTime(f,t);o.frequency.linearRampToValueAtTime(f*rnd(1.2,1.7),t+d*.6);o.frequency.linearRampToValueAtTime(f*.8,t+d);b.type='bandpass';b.Q.value=7;b.frequency.setValueAtTime(rnd(500,800),t);b.frequency.linearRampToValueAtTime(rnd(800,1300),t+d);
+  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+d*.3);g.gain.linearRampToValueAtTime(.0001,t+d);o.connect(b).connect(g).connect(A.out);o.start(t);o.stop(t+d+.05)}
+let gliss=0;
+function hum(dt,wind,room,drone){ if(!A)return; const w=wind*wind; to(A.drone.g,drone*.55,.25);
+  to(A.low.g,w*.95);to(A.low.f,120+wind*420);to(A.hiss.g,Math.pow(wind,2.6)*.42*(1+.25*Math.sin(S.t*7)*Math.sin(S.t*3.1)));to(A.hiss.f,500+w*1900);to(A.room.g,room*.1,.12);
+  gliss+=dt*.034; A.tones.forEach((o,i)=>{const p=((i/7-gliss)%1+1)%1;to(o.f,38*Math.pow(2,p*7),.02);to(o.g,Math.pow(Math.sin(Math.PI*p),2)*.055*wind*(1-p*.6))});
+}
+const hush=()=>{if(A)for(const o of[A.low,A.hiss,A.room,A.drone,...A.tones])to(o.g,0,.012)};
+
+/* ---------- state ---------- */
+const S={mode:'ledge',zone:0,x:0,y:0,z:FEET.z,vx:0,vz:0,v:0,th:0,om:0,t:0,since:0,close:0,roll:0,fov:76,kick:0,beat:0,pull:0,tear:0,falls:0,watch:0,pass:0,peak:0,tries:0,gone:[0,3,-10],creak:1};
+let best=load('best',0), held=false, mouse={x:0,y:0}, stick=null, touchAt=null, guard=0;
+const keys={};
+function hint(s){const h=$('hint');if(s){h.classList.toggle('side',S.mode==='ledge');h.textContent=s;h.classList.remove('off')}else h.classList.add('off')}
+/* one window is empty, and each time you lose your nerve it is a different one, closer to you */
+function missing(){const f=[-10,-7,-5,-4,-3][S.tries%5]; let c; do c=1+Math.floor(Math.random()*4); while(c===S.gone[1]); S.gone=[0,c,f]}
+function ledgeUp(){
+  Object.assign(S,{mode:'ledge',zone:0,x:0,y:0,z:FEET.z+.3,vx:0,vz:0,v:0,th:0,om:0,since:0,close:0,roll:0,fov:76,kick:0,pull:0,tear:0,watch:0,pass:0,peak:0,tries:0,creak:1}); missing(); held=false; stick=null;
+  build(0,0); ledge.visible=true; pals.forEach(q=>{q.on=false;q.o.visible=false}); $('woke').hidden=true; $('depth').classList.add('off'); $('title').classList.remove('off'); $('nav').classList.remove('off'); hint('Hold to lean out');
+}
+function wake(){
+  S.mode='woke'; S.since=0; guard=performance.now()+450; hush(); thump(1,70); [.42,.66,1.35,1.6,2.5,2.76].forEach((t,i)=>thump(.75-i*.1,52,t));
+  const m=Math.round(-S.y), was=best; if(m>best){best=m;save('best',m)}
+  $('far').textContent=m.toLocaleString()+' m'; $('stats').textContent=(m>was&&was?'Your deepest yet':'Deepest '+best.toLocaleString()+' m')+', '+S.close+(S.close===1?' close call':' close calls');
+  $('depth').classList.add('off'); hint(''); $('nav').classList.remove('off'); $('woke').hidden=false; $('again').focus({preventScroll:true});
+}
+
+/* ---------- input ---------- */
+const ui=e=>e.target.closest&&e.target.closest('button,#tune,#woke');
+addEventListener('pointerdown',e=>{ if(ui(e))return; sound(); panel(false); held=true; if(e.pointerType!=='mouse'){touchAt={x:e.clientX,y:e.clientY};stick={x0:e.clientX,y0:e.clientY,x:0,y:0}} else stick=null; aim(e)});
+const aim=e=>{ if(e.pointerType==='mouse'){const r=Math.min(innerWidth,innerHeight)*.36;mouse={x:cl((e.clientX-innerWidth/2)/r,-1,1),y:cl((e.clientY-innerHeight/2)/r,-1,1)}} else {touchAt={x:e.clientX,y:e.clientY}; if(stick){stick.x=cl((e.clientX-stick.x0)/64,-1,1);stick.y=cl((e.clientY-stick.y0)/64,-1,1)}}};
+addEventListener('pointermove',aim);
+for(const n of['pointerup','pointercancel'])addEventListener(n,()=>{held=false;if(stick)stick.x=stick.y=0}); addEventListener('blur',()=>{held=false;for(const k in keys)keys[k]=0});
+addEventListener('contextmenu',e=>{if(e.target.id==='c')e.preventDefault()});
+const KEY={ArrowLeft:'l',KeyA:'l',ArrowRight:'r',KeyD:'r',ArrowUp:'u',KeyW:'u',ArrowDown:'d',KeyS:'d'};
+addEventListener('keydown',e=>{ if(/INPUT|BUTTON/.test(e.target.tagName))return; if(e.code==='Space'||e.code==='Enter'){e.preventDefault();sound();held=true} if(KEY[e.code]){e.preventDefault();keys[KEY[e.code]]=1} if(e.code==='KeyM')$('snd').click()});
+addEventListener('keyup',e=>{if(e.code==='Space'||e.code==='Enter')held=false;if(KEY[e.code])keys[KEY[e.code]]=0});
+document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
+$('again').onclick=()=>{if(performance.now()>guard){$('again').blur();sound();ledgeUp()}};
+const sndUI=()=>{$('snd').textContent=muted?'Sound off':'Sound on';$('snd').setAttribute('aria-pressed',!muted)}; $('snd').onclick=()=>{muted=!muted;save('mute',muted);sound();if(A)to(A.out.gain,muted?0:.9);sndUI();$('snd').blur()}; sndUI();
+const panel=o=>{$('tune').hidden=!o;$('tun').setAttribute('aria-expanded',o)}; $('tun').onclick=()=>panel($('tune').hidden);
+$('knobs').innerHTML=KNOBS.map(k=>`<label for="k-${k[0]}">${k[1]}<output id="o-${k[0]}"></output><input type="range" id="k-${k[0]}" min="${k[2]}" max="${k[3]}" step="${k[4]}"></label>`).join('');
+const knobUI=()=>{for(const k of KNOBS){$('k-'+k[0]).value=tune[k[0]];$('o-'+k[0]).textContent=k[6](tune[k[0]])}$('steady').checked=steady}; knobUI();
+$('knobs').oninput=e=>{tune[e.target.id.slice(2)]=+e.target.value;save('tune',tune);knobUI()}; $('knobs').onchange=()=>{if(S.mode==='ledge')build(0,0)};
+$('steady').onchange=e=>{steady=e.target.checked;save('steady',steady)}; $('reset').onclick=()=>{for(const k of KNOBS)tune[k[0]]=k[5];save('tune',tune);knobUI();if(S.mode==='ledge')build(0,0)};
+
+/* ---------- the step, the fall, the catch ---------- */
+const CRIT=.42, GONE=1.25;
+function step(dt){
+  S.t+=dt; S.since+=dt; const spec=zoneSpec(S.zone); let wind=0, room=0, drone=0;
+  if(S.mode==='ledge'){
+    const past=S.th>CRIT; let a=past?3.3*Math.sin(S.th):0;
+    const creep=CRIT/Math.max(tune.lean-1,1)*(1+.45*Math.sin(S.t*2.3)*Math.sin(S.t*.9+1));
+    if(!past)a+=held?(creep-S.om)*3:-4.5*S.th-4*S.om;
+    S.om+=a*dt; S.th=Math.max(0,S.th+S.om*dt); if(S.th===0)S.om=Math.max(0,S.om);
+    S.peak=Math.max(S.peak,S.th); if(!held&&S.peak>.09&&S.th<.012){S.peak=0;S.tries++;missing()}
+    const k=cl(S.th/CRIT,0,1); if(!past){S.beat-=dt; if(S.beat<0){thump(.16+.62*k,48);thump(.10+.42*k,44,.17);S.beat=mix(1.25,.46,k)} S.creak-=dt*(held?.35+k*1.9:.5*k); if(S.creak<0){creak(.05+.13*k);S.creak=rnd(.5,1.3)}}
+    if(past){hint('');$('title').classList.add('off');$('nav').classList.add('off')} else hint(S.th>.1&&held?'Keep leaning':'Hold to lean out');
+    room=past?0:cl(1-S.th*14,0,1); drone=past?0:.22+.78*k;
+    S.y=FEET.y+EYE*Math.cos(S.th); S.z=FEET.z+.3-EYE*Math.sin(S.th);
+    if(S.th>GONE){S.mode='fall';S.since=0;S.falls++;S.v=EYE*S.om*Math.sin(S.th);S.vz=-EYE*S.om*Math.cos(S.th)-1.2;if(touchAt&&stick){stick.x0=touchAt.x;stick.y0=touchAt.y;stick.x=stick.y=0}toss(S.y,S.v);$('depth').classList.remove('off')}
+  } else if(S.mode==='fall'){
+    S.v+=spec.g*(1-(S.v/spec.vt)**2)*dt; const y0=S.y; S.y-=S.v*dt;
+    let ix=(keys.r||0)-(keys.l||0), iz=(keys.d||0)-(keys.u||0); if(!ix&&!iz){const m=stick||mouse;ix=m.x;iz=m.y} const l=Math.hypot(ix,iz); if(l>1){ix/=l;iz/=l}
+    const grip=cl(S.since/1.1,0,1), k=1-Math.exp(-dt*4.6*grip); S.vx+=(ix*19-S.vx)*k; S.vz+=(iz*19-S.vz)*k; S.x+=S.vx*dt; S.z+=S.vz*dt;
+    for(const a of['x','z'])if(Math.abs(S[a])>EDGE){S[a]=Math.sign(S[a])*EDGE;if(Math.abs(S['v'+a])>6)gust(.25,a==='x'?Math.sign(S.x):0,500,200,.2);S['v'+a]*=-.12;S.kick=Math.max(S.kick,.35)}
+    const f=S.v/75; wind=cl(f,0,1.15)*(S.zone?cl((S.since-tune.hush*.5)/2,0,1):cl((S.since-tune.hush)/5,0,1)); drone=.45*cl((S.since-1)/4,0,1);
+    for(const r of rows){ if(r.done||S.y>r.y+BODY)continue;
+      let near=99,nx=0; for(const b of r.b){const dx=Math.max(b.x0-S.x,0,S.x-b.x1),dz=Math.max(b.z0-S.z,0,S.z-b.z1),d=Math.hypot(dx,dz);if(d<near){near=d;nx=(b.x0+b.x1)/2-S.x}}
+      if(near<BODY){S.y=r.y+BODY;return wake()}
+      if(S.y<r.y-1-BODY){r.done=true; if(near<1.9){S.close++;S.kick=1} gust(cl(1.15-near/9,.1,1)*cl(f,.2,1)*.9,cl(nx/7,-1,1),1500,220,near<1.9?.5:.32)}
+    }
+    if(S.falls===1&&S.zone===0){if(S.since>1&&S.since<4.4)hint(matchMedia('(pointer:coarse)').matches?'Drag to steer':'Move the mouse to steer');else if(S.since>4.4)hint('')}
+    if(S.y<=quiltY+1.2){S.mode='catch';S.since=0;S.pull=0;hush();thump(1,44);gust(.8,0,420,90,.7,'lowpass')}
+  } else if(S.mode==='catch'){
+    S.v*=Math.exp(-dt*6.6); S.y-=S.v*dt; const e=Math.exp(-dt*5); S.vx*=e;S.vz*=e;S.x+=S.vx*dt;S.z+=S.vz*dt;
+    if(S.since>.75)S.y+=Math.sin((S.since-.75)*5)*.9*dt*Math.exp(-(S.since-.75));
+    S.pull=Math.max(S.pull*0,quiltY-(S.y-1.35)); drone=cl(S.since-.7,0,1)*.6;
+    if(S.since>2){ /* it was never the ground */
+      const cloth=quilt.material.uniforms, oldPal=cloth.pal.value.map(c=>c.clone()), qy=quiltY; S.zone++; build(S.zone,S.y);
+      torn={y:qy,pal:oldPal,next:quiltY}; quilt.position.y=qy; cloth.pal.value.forEach((c,i)=>c.copy(oldPal[i])); S.mode='fall'; S.since=0; S.v=0; S.tear=.01; gust(1,0,2600,300,.75); toss(S.y,0); if(stick&&touchAt){stick.x0=touchAt.x;stick.y0=touchAt.y;stick.x=stick.y=0}
+    }
+  }
+  if(torn){S.tear+=dt*(2+S.tear*5); S.pull*=Math.exp(-dt*1.5); if(S.tear>34){const n=PAL[(S.zone+1)%5],U=quilt.material.uniforms; quilt.position.y=torn.next;S.tear=0;S.pull=0;torn=null;[n.wall,n.rim,n.ob,n.trim].forEach((c,i)=>U.pal.value[i].set(c))}}
+  for(const q of pals){ if(!q.on)continue; const o=q.o; o.visible=true;
+    if(!q.stuck){q.v+=spec.g*(1-(q.v/(spec.vt*q.drag))**2)*dt; const y0=o.position.y; o.position.y-=q.v*dt; o.rotation.x+=q.sx*dt;o.rotation.z+=q.sz*dt;
+      for(const r of rows)if(y0>r.y&&o.position.y<=r.y+.3&&r.b.some(b=>o.position.x>b.x0&&o.position.x<b.x1&&o.position.z>b.z0&&o.position.z<b.z1)){o.position.y=r.y+.35;q.stuck=true;gust(.12,0,300,120,.15)}
+      if(!torn&&o.position.y<quiltY+.3){o.position.y=quiltY+.3;q.stuck=true}}
+    if(o.position.y>S.y+30||(q.stuck&&S.mode==='catch')){q.on=false;o.visible=false}}
+  const eye=S.mode==='ledge'?cl(S.th/CRIT,0,1):S.mode==='fall'&&S.since<.8&&!S.zone?1:0; S.watch+=(eye-S.watch)*(1-Math.exp(-dt*(S.mode==='ledge'?4:1.6))); S.pass+=((S.mode==='fall'?1:0)-S.pass)*(1-Math.exp(-dt*1.2));
+  if(S.mode!=='woke')hum(dt,wind,room,drone);
+}
+let torn=null;
+
+const dir=new T.Vector3(), up=new T.Vector3(), tgt=new T.Vector3();
+function draw(dt){
+  const f=S.v/75, live=S.mode==='fall', calm=steady, sh=calm?0:tune.shake;
+  S.kick*=Math.exp(-dt*7);
+  const want=76+(calm?0:tune.stretch*(S.mode==='ledge'?14*cl(S.th/CRIT,0,1):36*Math.pow(cl(f,0,1.3),1.4))); S.fov+=(want-S.fov)*(1-Math.exp(-dt*(S.mode==='catch'?9:5)));
+  const tall=cl(1/Math.sqrt(cam.aspect),1,1.45), half=Math.tan(S.fov*Math.PI/360)*tall; cam.fov=Math.atan(half)*360/Math.PI; cam.updateProjectionMatrix();
+  let pitch=-Math.PI/2; if(S.mode==='ledge'){const sm=x=>x*x*(3-2*x),a=cl(S.th/CRIT,0,1),b=cl((S.th-CRIT)/(GONE-CRIT),0,1);pitch=mix(mix(-.86,-1.17,sm(a)),-Math.PI/2,sm(b))+Math.sin(S.t*1.3)*.008*(calm?0:1)}
+  const j=sh*(.010*f*f+.03*S.kick), n=(a,b)=>Math.sin(S.t*a)*.6+Math.sin(S.t*b+1.7)*.4;
+  cam.position.set(S.x+n(61,83)*j*3,S.y,S.z+n(71,47)*j*3);
+  dir.set(n(53,97)*j,Math.sin(pitch),-Math.cos(pitch)+n(67,89)*j); up.set(0,Math.cos(pitch),Math.sin(pitch));
+  if(live&&!calm){dir.x+=S.vx*.006;dir.z+=S.vz*.006}
+  cam.up.copy(up); cam.lookAt(tgt.copy(cam.position).add(dir)); S.roll+=((live&&!calm?-S.vx*.011:0)-S.roll)*(1-Math.exp(-dt*4)); cam.rotateZ(S.roll+n(31,44)*j*.6);
+  const yb=S.y-WALLH*.62; for(const m of walls)m.position.y=yb+WALLH/2;
+  const fl0=Math.floor(yb/FLOOR); look.t.value=S.t; look.base.value=fl0; look.py.value=S.y-fl0*FLOOR; look.lean.value=S.watch; look.pass.value=S.pass; [S.x,S.z,-S.x,-S.z].forEach((u,i)=>walls[i].material.uniforms.pu.value=u+W);
+  look.gone.value.set(S.mode==='ledge'||S.y>-120?S.gone[0]:-1,S.gone[1],S.gone[2]-fl0);
+  if(ledge.visible&&S.y<-60)ledge.visible=false;
+  const U=quilt.material.uniforms; U.at.value.set(S.x,S.z); U.pull.value=S.pull; U.hole.value=torn?S.tear:0; U.time.value=S.t;
+  /* arms: weightless arms drift up into view */
+  const rise=S.mode==='ledge'?cl((S.th-.75)/.5,0,1):1, sc=half/.78, asp=Math.min(cam.aspect,1.9);
+  AIR.t.value=S.t; AIR.wind.value=S.mode==='fall'?cl(.12+f*1.1,0,1.2)*(calm?.4:1):.05; legs.rotation.x=.33-S.th;
+  arms.forEach(g=>{const s=g.userData.s,fl=n(9+s*2,14)*(.015+.035*f)*(calm?.3:1),lag=S.vx*.004,loose=cl(1-f,0,1); g.visible=rise>.01;
+    g.scale.setScalar(1.78*sc*cl(asp*.95,.62,1)); g.position.set(s*half*asp*.70-lag*half,(-.50+.10*rise+(rise-1)*1.1+Math.sin(S.t*1.7+s)*.02)*half+S.vz*.003*half,-1.05);
+    g.rotation.set(-.62+fl,s*.18,s*(.30-.16*loose)+fl); g.userData.h.rotation.set(.34+.14*f+fl*1.2,-s*.10,-s*(.16+.10*f)+fl*.7)});
+  /* air */
+  const p=dg.attributes.position.array, len=cl(S.v*.028,.02,2.6); streak.material.opacity=live?cl(f*.75,0,.6):0;
+  for(let i=0;i<NS;i++){const d=dust[i]; let y=((d[1]-S.y)%50+50)%50-45, x=((d[0]-S.x)%18+27)%18-9, z=((d[2]-S.z)%18+27)%18-9; if(Math.hypot(x,z)<1.6)x+=2.4; const o=i*6; p[o]=p[o+3]=S.x+x;p[o+1]=S.y+y;p[o+4]=S.y+y+len;p[o+2]=p[o+5]=S.z+z} dg.attributes.position.needsUpdate=true;
+  ring.visible=live&&S.since>.8; if(ring.visible){dir.set(S.vx,-Math.max(S.v,18),S.vz).normalize();ring.position.copy(cam.position).addScaledVector(dir,4);ring.quaternion.copy(cam.quaternion);ring.scale.setScalar(half*.9)}
+  if(live||S.mode==='catch')$('depth').textContent=Math.max(0,Math.round(-S.y)).toLocaleString()+' m';
+  R3.render(scene,cam);
+}
+let last=0;
+function loop(t){ const dt=Math.min((t-last)/1000||.016,.034); last=t; if(S.mode!=='woke'){step(dt); if(S.mode!=='woke')draw(dt)} requestAnimationFrame(loop) }
+ledgeUp(); requestAnimationFrame(loop);
+/*probe*/
+}
+</script>
+</body>
+</html>
