@@ -86,10 +86,19 @@ let steady=load('steady',matchMedia('(prefers-reduced-motion: reduce)').matches)
 const W=13, BODY=.5, EDGE=11.4, FLOOR=4, WALLH=1100;
 const PAL=[ /* who: 0 a figure in every window, 1 only eyes in the dark, 2 nobody; near: how close they stand to the glass */
  {fog:'#16060c',wall:'#5a2231',trim:'#7d3a49',glass:'#1c0a12',lit:'#f3dca6',ob:'#241019',rim:'#f3dca6',who:0,near:1},
- {fog:'#04100e',wall:'#1b4a43',trim:'#347065',glass:'#061613',lit:'#dfe8b4',ob:'#0b2520',rim:'#dfe8b4',who:0,near:1.22},
+ {at:'face',fog:'#0b0d22',wall:'#4a2340',trim:'#75395a',glass:'#150a18',lit:'#ffd38f',ob:'#1a1230',rim:'#ffd38f',who:0,near:1.05},
+ {at:'alley',fog:'#1a1020',wall:'#8a4a34',trim:'#b8714c',glass:'#1c0e14',lit:'#ffe2a0',ob:'#3a1d22',rim:'#ffe2a0',who:0,near:1.1},
+ {at:'towers',fog:'#10122e',wall:'#2b2f5c',trim:'#434a86',glass:'#0c0d22',lit:'#ffd38f',ob:'#191a38',rim:'#ffd38f',who:0,near:1.15},
  {fog:'#05060f',wall:'#222b52',trim:'#3a4679',glass:'#070916',lit:'#f4efe2',ob:'#0d1126',rim:'#b9c3ee',who:1,near:1.1},
  {fog:'#1a1206',wall:'#6b4a1e',trim:'#8d672f',glass:'#2a1a08',lit:'#fff1c4',ob:'#2c1c08',rim:'#fff1c4',who:2,near:1},
- {fog:'#120002',wall:'#450a10',trim:'#74161c',glass:'#0a0001',lit:'#ff6a50',ob:'#1d0306',rim:'#ff6a50',who:0,near:1.5}];
+ {fog:'#120002',wall:'#450a10',trim:'#74161c',glass:'#0a0001',lit:'#ff6a50',ob:'#1d0306',rim:'#ff6a50',who:0,near:1.5},
+ {fog:'#04100e',wall:'#1b4a43',trim:'#347065',glass:'#061613',lit:'#dfe8b4',ob:'#0b2520',rim:'#dfe8b4',who:0,near:1.22}];
+/* where the solid sides are (x-, x+, z-, z+), what a floor can hold on to on each side (0: nothing), and how far you can see */
+const ROOM={lim:[-W,W,-W,W],hold:[W,W,W,W],fog:[45,270],quilt:99,first:110}, PLACE={
+  face:{open:1,lim:[-W,99,-99,99],hold:[W,0,0,0],fog:[70,620],quilt:15.2,first:170},
+  alley:{open:1,lim:[-W,W,-99,99],hold:[W,W,0,0],fog:[60,430],quilt:99,first:150},
+  towers:{open:1,lim:[-33,33,-33,33],hold:[33,33,33,33],fog:[90,760],quilt:15.2,first:300}};
+let place=ROOM, tall=null;
 const zoneSpec=n=>({len:Math.min(900+n*150,1500), g:Math.min(12+n,17)*tune.g, vt:Math.min(60+n*6,92)*tune.top, gap:2*Math.max(1.9-n*.22,.95)*tune.gap, hole:Math.max(10.5-n*.7,7.2)});
 
 /* ---------- renderer ---------- */
@@ -101,16 +110,15 @@ scene.fog=new T.Fog('#fff',45,270); scene.background=new T.Color('#fff'); scene.
 scene.add(new T.HemisphereLight('#ffffff','#8a6070',.68)); const sun=new T.DirectionalLight('#fff',.36); sun.position.set(-3,8,2); scene.add(sun);
 const size=()=>{R3.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight}; addEventListener('resize',size); size();
 
-/* walls: drawn live, window by window, so every figure can move */
-const look={t:{value:0},base:{value:0},py:{value:0},lean:{value:0},pass:{value:0},gone:{value:new T.Vector3(-1,0,0)},who:{value:0},near:{value:1},fogc:{value:new T.Color()},wall:{value:new T.Color()},trim:{value:new T.Color()},glass:{value:new T.Color()},lit:{value:new T.Color()}};
-const walls=[[0,0,-W,0,.94],[W,0,0,-Math.PI/2,.80],[0,0,W,Math.PI,1],[-W,0,0,Math.PI/2,1]].map(([x,,z,ry,b],i)=>{
-  const m=new T.Mesh(new T.PlaneGeometry(2*W,WALLH),new T.ShaderMaterial({extensions:{derivatives:true},uniforms:{...look,id:{value:i},shade:{value:b},pu:{value:0}},
-    vertexShader:`uniform float base;varying vec2 w;varying float dep;void main(){vec4 m=modelMatrix*vec4(position,1.);w=vec2(position.x+13.,m.y-base*4.);vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}`,
-    fragmentShader:`uniform float t,base,py,lean,pass,who,near,id,shade,pu;uniform vec3 gone,fogc,wall,trim,glass,lit;varying vec2 w;varying float dep;
+/* walls: drawn live, window by window, so every figure can move. One skin holds any number of faces: four walls, or one, or a city */
+const look={eye:{value:new T.Vector2()},fogr:{value:new T.Vector2(45,270)},t:{value:0},base:{value:0},py:{value:0},lean:{value:0},pass:{value:0},gone:{value:new T.Vector3(-1,0,0)},who:{value:0},near:{value:1},fogc:{value:new T.Color()},wall:{value:new T.Color()},trim:{value:new T.Color()},glass:{value:new T.Color()},lit:{value:new T.Color()}};
+const skin=new T.Mesh(new T.BufferGeometry(),new T.ShaderMaterial({extensions:{derivatives:true},uniforms:look,
+    vertexShader:`attribute vec3 fa,ax;uniform float base;uniform vec2 eye;varying vec2 w;varying float dep,vid,shade,pu;void main(){vec4 m=modelMatrix*vec4(position,1.);w=vec2(fa.x,m.y-base*4.);vid=fa.y;shade=fa.z;pu=dot(eye,ax.xy)+ax.z;vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}`,
+    fragmentShader:`uniform float t,base,py,lean,pass,who,near;uniform vec2 fogr;uniform vec3 gone,fogc,wall,trim,glass,lit;varying vec2 w;varying float dep,vid,shade,pu;float id;
       float h(vec2 p){p=mod(p,vec2(97.,389.));return fract(sin(dot(p,vec2(127.1,311.7))+id*17.3)*43758.5453);}
       float cov(float d){return 1.-smoothstep(-.75,.75,d/max(fwidth(d),1e-4));}
       float oval(vec2 p,vec2 r){return (length(p/r)-1.)*min(r.x,r.y);}
-      void main(){
+      void main(){id=floor(vid+.5);
         const vec2 C=vec2(26./6.,4.);vec2 c=floor(w/C),q=w-(c+.5)*C,fw=max(fwidth(w),1e-4);vec2 cell=vec2(c.x,c.y+base);
         #define BOX(px,py2,hx,hy) (smoothstep(-fw.x,fw.x,(hx)-abs(q.x-(px)))*smoothstep(-fw.y,fw.y,(hy)-abs(q.y-(py2))))
         vec3 col=wall;col=mix(col,trim,.55*smoothstep(-fw.y,fw.y,abs(q.y)-1.86));col*=1.-.10*smoothstep(1.55,1.86,q.y);
@@ -129,8 +137,14 @@ const walls=[[0,0,-W,0,.94],[W,0,0,-Math.PI/2,.80],[0,0,W,Math.PI,1],[-W,0,0,Mat
         if(who>.5&&who<1.5){float e=min(oval(p-vec2(-.105,1.47),vec2(.052,.040)),oval(p-vec2(.105,1.47),vec2(.052,.040)));float open=step(.035,fract(t*.11+r*7.));col=mix(col,lit,cov(e)*win*open);}
         col=mix(col,trim,BOX(0.,-1.36,1.36,.11));
         float far=smoothstep(.16,.42,fw.y/C.y);col=mix(col,mix(wall,mix(lit,glass,who<.5?.55:who<1.5?1.:.08),.27),far);
-        gl_FragColor=vec4(mix(col*shade,fogc,smoothstep(45.,270.,dep)),1.);}`}));
-  m.position.set(x,0,z); m.rotation.y=ry; m.frustumCulled=false; scene.add(m); return m});
+        gl_FragColor=vec4(mix(col*shade,fogc,smoothstep(fogr.x,fogr.y,dep)),1.);}`}));
+skin.frustumCulled=false; skin.renderOrder=1; scene.add(skin);
+/* each face: middle x and z, which way it turns, width, number, shade, top and bottom (measured from the start of the stretch) */
+function raise(F,top){
+  const n=F.length, P=new Float32Array(n*12), U=new Float32Array(n*12), X=new Float32Array(n*12), I=[]; F.forEach(([x,z,ry,w,id,shade,y1,y0],f)=>{const c=Math.cos(ry),s=-Math.sin(ry);
+    for(let k=0;k<4;k++){const u=k&1?w:0,l=u-w/2,o=(f*4+k)*3; P.set([x+c*l,k<2?y1:y0,z+s*l],o); U.set([u,id,shade],o); X.set([c,s,w/2-x*c-z*s],o)} const a=f*4; I.push(a,a+2,a+1,a+2,a+3,a+1)});
+  skin.geometry.dispose(); const g=skin.geometry=new T.BufferGeometry(); g.setAttribute('position',new T.BufferAttribute(P,3)); g.setAttribute('fa',new T.BufferAttribute(U,3)); g.setAttribute('ax',new T.BufferAttribute(X,3)); g.setIndex(I); skin.position.y=top;
+}
 
 /* flat-shaded boxes, all instanced */
 const boxG=new T.BoxGeometry(1,1,1); {const s=[.7,.82,1,.5,.76,.62],a=[]; for(const v of s)for(let i=0;i<4;i++)a.push(v,v,v); boxG.setAttribute('color',new T.Float32BufferAttribute(a,3))}
@@ -138,68 +152,106 @@ const boxes=n=>{const m=new T.InstancedMesh(boxG,new T.MeshBasicMaterial({vertex
 const M4=new T.Matrix4(), COL=new T.Color();
 const put=(m,x,y,z,w,h,d,c)=>{if(m.count>=m.instanceMatrix.count)return; M4.makeScale(w,h,d).setPosition(x,y,z); m.setMatrixAt(m.count,M4); m.setColorAt(m.count,COL.set(c)); m.count++};
 const flush=m=>{m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true};
-const obs=boxes(1400);
+const obs=boxes(1400), deco=boxes(6000);
+/* outside: the night, and the ground you are falling towards */
+const NIGHT=`varying vec3 d;uniform vec3 fogc;float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  void main(){vec3 n=normalize(d);vec3 c=mix(fogc,fogc*1.5+vec3(.07,.07,.15),smoothstep(-.05,.8,n.y));vec2 g=n.xz/(abs(n.y)+.3)*26.,i=floor(g);vec2 o=fract(g)-.5-(vec2(h(i+3.),h(i+7.))-.5)*.6;
+  c+=step(.82,h(i))*(1.-smoothstep(.03,.09,length(o)))*smoothstep(.02,.3,n.y)*vec3(1.,.95,.82);float k=acos(clamp(dot(n,normalize(vec3(.55,.62,-.56))),-1.,1.));c=mix(c,vec3(1.,.95,.80),1.-smoothstep(.10,.104,k));gl_FragColor=vec4(c,1.);}`;
+const sky=new T.Mesh(new T.SphereGeometry(50,32,20),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{fogc:look.fogc},vertexShader:'varying vec3 d;void main(){d=position;gl_Position=(projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.)).xyww;}',fragmentShader:NIGHT})); sky.frustumCulled=false; sky.renderOrder=3; scene.add(sky);
+const ground=new T.Mesh(new T.PlaneGeometry(3000,3000).rotateX(-Math.PI/2),new T.ShaderMaterial({extensions:{derivatives:true},uniforms:{t:look.t,fogc:look.fogc,alley:{value:0},lim:{value:15}},
+  vertexShader:'varying vec2 p;varying float dep;void main(){vec4 m=modelMatrix*vec4(position,1.);p=m.xz;vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}',
+  fragmentShader:`uniform float t,alley,lim;uniform vec3 fogc;varying vec2 p;varying float dep;float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  void main(){if(max(abs(p.x),abs(p.y))<lim)discard;vec3 c;float px=length(fwidth(p));
+  if(alley>.5){float z=mod(p.y+20.,40.)-20.;vec2 l=vec2(abs(p.x)-8.,z);c=vec3(.30,.17,.16)*(1.-.14*step(.5,fract(p.y*.25+step(.5,fract(p.x*.125))*.5))*(1.-smoothstep(1.,3.,px)));c+=vec3(1.,.66,.28)*.95*exp(-dot(l,l)/60.);c+=vec3(1.,.9,.6)*(1.-smoothstep(.9,1.3+px,length(l)));}
+  else{vec2 b=mod(p+23.,46.)-23.,a=abs(b);float e=max(a.x,a.y),road=smoothstep(15.5-px*.5,15.5+px*.5,e),near=1.-smoothstep(1.5,4.,px);c=mix(fogc*1.25,vec3(.52,.27,.20),road);
+   float l=min(length(vec2(a.x-16.4,mod(p.y,9.2)-4.6)),length(vec2(a.y-16.4,mod(p.x,9.2)-4.6)));c+=vec3(1.,.70,.32)*road*mix(.13,1.1*exp(-l*l/2.2),near);
+   float s=sign(b.x),r=mod(p.y*s+t*26.+h(floor((p.xx+23.)/46.))*90.,31.);c=mix(c,s>0.?vec3(1.,.96,.85):vec3(1.,.18,.12),step(abs(a.x-20.5),.9)*step(r,3.6)*near);
+   s=sign(b.y);r=mod(p.x*s+t*26.+h(floor((p.yy+23.)/46.)+9.)*90.,37.);c=mix(c,s>0.?vec3(1.,.96,.85):vec3(1.,.18,.12),step(abs(a.y-20.5),.9)*step(r,3.6)*near);}
+  c=mix(c,fogc,max(.45*smoothstep(250.,1300.,dep),smoothstep(450.,1300.,length(p))));gl_FragColor=vec4(c,1.);}`})); ground.frustumCulled=false; ground.renderOrder=2; scene.add(ground);
+const dice=(a,b)=>{const s=Math.sin(a*91.7+b*47.3)*4375.5;return s-Math.floor(s)};
+/* towers on a street grid. Two of the nearest are always tall, so every floor in your way has one to hold on to */
+function city(F,top,len,half,n){
+  const L=[]; for(let i=-8;i<=8;i++)for(let j=-8;j<=8;j++)if((i||j)&&!(half&&i<1))L.push([i,j,Math.hypot(i,j)]); L.sort((a,b)=>a[2]-b[2]);
+  for(const[i,j,D]of L){const H=dice(i+n*3,j+n), a=dice(i+3,j+n), b=dice(i,j+5+n), cx=i*46, cz=j*46, y=half?-len+50+H*(i<2?.26:i<4?.42:.6)*len:D===1?tall[i>0?0:i<0?1:j>0?2:3]-top:D<1.6?-len*(.2+.55*H):-60-H*(len-170), id=5+(i*17+j*5&15);
+    if(j<0)F.push([cx,cz+13,0,26,id,.94,y,-len]); if(i>0)F.push([cx-13,cz,-Math.PI/2,26,id+20,.72,y,-len]); if(j>0)F.push([cx,cz-13,Math.PI,26,id+40,1,y,-len]); if(i<0)F.push([cx+13,cz,Math.PI/2,26,id+60,.84,y,-len]);
+    const Y=top+y; put(deco,cx,Y,cz,27.4,1.2,27.4,'#565c9c'); put(deco,cx,Y+.5,cz,24.6,.8,24.6,'#23264c'); put(deco,cx+(a-.5)*12,Y+3,cz+(b-.5)*12,6,6,7,'#3a3f74');
+    if(a>.55){put(deco,cx+(b-.5)*14,Y+9,cz-(a-.5)*12,.6,18,.6,'#565c9c');put(deco,cx+(b-.5)*14,Y+18.4,cz-(a-.5)*12,1.5,1.5,1.5,'#ff4a3c')} if(b>.6)put(deco,cx-6,Y+1.1,cz-6,7,.4,7,'#ffd38f')}
+}
+/* washing lines and balconies, always outside the space you can steer in */
+function washing(top,len){
+  const C=['#f4efe2','#e3b04b','#c8453a','#4d8f8a','#f1c9b8','#3f5f9a','#f4efe2','#9fc0a0'];
+  for(let y=top-6;y>top-len+9;y-=rnd(3.4,5.4)){const z=(Math.random()<.5?-1:1)*(14+Math.pow(Math.random(),1.4)*44); put(deco,0,y,z,26,.1,.1,'#e8d8c0'); for(let x=rnd(-11.6,-9.6);x<11;){const w=rnd(1.1,3.3),h=rnd(1.4,3.3);if(Math.random()<.82)put(deco,x+w/2,y-h/2,z,w,h,.14,C[Math.floor(Math.random()*8)]);x+=w+.35}}
+  for(let y=Math.ceil((top-len)/8)*8+7;y<top;y+=8)for(const s of[-1,1])for(let k=0;k<2;k++){if(Math.random()<.35)continue;const z=(k?1:-1)*rnd(16.5,64); put(deco,s*12.1,y,z,1.8,.3,4.2,'#5a2c26'); put(deco,s*11.25,y+.75,z,.12,1.3,4.2,'#e2a26a'); for(let q=0;q<3;q++)put(deco,s*11.8,y+.55,z-1.4+q*1.4,.7,.8,.7,q%2?'#3f7a4a':'#c8453a')}
+}
 /* ---------- one stretch of the fall ---------- */
 let rows=[], quiltY=0, target={x:0,z:0};
 function build(n,top){
-  const z=zoneSpec(n), p=PAL[n%5]; rows=[]; obs.count=0; quiltY=top-z.len; target={x:0,z:0};
+  const z=zoneSpec(n), p=PAL[n%PAL.length]; place=PLACE[p.at]||ROOM; tall=p.at==='towers'?[.04,.38,.1,.6].map(k=>top-k*z.len):null; rows=[]; obs.count=deco.count=0; quiltY=top-z.len; target={x:0,z:0};
   const vAt=d=>z.vt*Math.sqrt(1-Math.exp(-2*z.g*d/(z.vt*z.vt)));
-  let d=n?110:285, last='';
+  let d=n?place.first:285, last='';
   while(d<z.len-110){
     const v=vAt(d), dt=z.gap, reach=Math.min(18*dt*.62,14), a=rnd(0,6.28), r=rnd(.45,1)*reach;
     target={x:cl(target.x+Math.cos(a)*r,-9,9),z:cl(target.z+Math.sin(a)*r,-9,9)};
     const kinds=n?['half','bridge','cross','hole','corner','hole']:['half','bridge','half','cross','hole']; let kind; do kind=kinds[Math.floor(Math.random()*kinds.length)];while(kind===last); last=kind;
     rows.push(row(kind,top-d,target,z.hole,p)); d+=Math.max(v*dt,26);
   }
-  flush(obs);
+  const F=[], up=700, down=-z.len-700, HP=Math.PI/2; /* what stands around you */
+  if(!place.open)F.push([0,-W,0,2*W,0,.94,up,down],[W,0,-HP,2*W,1,.80,up,down],[0,W,Math.PI,2*W,2,1,up,down],[-W,0,HP,2*W,3,1,up,down]);
+  if(p.at==='face'){F.push([-W,0,HP,624,3,1,up,-z.len]);city(F,top,z.len,true,n)}
+  if(p.at==='alley'){F.push([W,0,-HP,624,1,.72,up,-z.len],[-W,0,HP,624,3,1,up,-z.len]);washing(top,z.len)}
+  if(p.at==='towers')city(F,top,z.len,false,n);
+  raise(F,top); flush(obs); flush(deco); sky.visible=ground.visible=!!place.open; ground.position.y=quiltY; ground.material.uniforms.alley.value=p.at==='alley'?1:0; ground.material.uniforms.lim.value=Math.min(place.quilt,22)-.3;
+  look.fogr.value.set(...place.fog); scene.fog.near=place.fog[0]; scene.fog.far=place.fog[1]; cam.far=place.open?2600:900;
   for(const k of['wall','trim','glass','lit'])look[k].value.set(p[k]); look.fogc.value.set(p.fog); look.who.value=p.who; look.near.value=p.near;
   scene.fog.color.set(p.fog); scene.background.set(p.fog);
-  const q=PAL[(n+1)%5]; quilt.position.y=quiltY; quilt.visible=true; const U=quilt.material.uniforms;
-  U.pull.value=0;U.hole.value=0;U.fogc.value.set(p.fog); [q.wall,q.rim,q.ob,q.trim].forEach((c,i)=>U.pal.value[i].set(c));
+  const q=PAL[(n+1)%PAL.length]; quilt.position.y=quiltY; quilt.visible=true; const U=quilt.material.uniforms;
+  U.pull.value=0;U.hole.value=0;U.lim.value=place.quilt;U.fogc.value.set(p.fog); [q.wall,q.rim,q.ob,q.trim].forEach((c,i)=>U.pal.value[i].set(c));
 }
 function row(kind,y,t,h,p){
   const b=[], add=(x0,x1,z0,z1)=>{x0=Math.max(x0,-W);x1=Math.min(x1,W);z0=Math.max(z0,-W);z1=Math.min(z1,W); if(x1-x0>.8&&z1-z0>.8)b.push({x0,x1,z0,z1})}, f=Math.random()<.5, H=h/2;
   const halfX=()=>t.x>0?add(-W,t.x-H,-W,W):add(t.x+H,W,-W,W), halfZ=()=>t.z>0?add(-W,W,-W,t.z-H):add(-W,W,t.z+H,W);
   const beam=(ax,w)=>{const c=t[ax], s=c>0?-1:1, m=c+s*(H+w/2); ax==='x'?add(m-w/2,m+w/2,-W,W):add(-W,W,m-w/2,m+w/2)};
-  if(kind==='half')f?halfX():halfZ();
-  if(kind==='bridge')beam(f?'x':'z',rnd(5,7.5));
+  if(kind==='half')f&&(t.x>0||place.hold[1])?halfX():halfZ();
+  if(kind==='bridge')beam(f&&place.hold[2]?'x':'z',rnd(5,7.5));
   if(kind==='cross'){beam('x',rnd(3.5,5));beam('z',rnd(3.5,5))}
   if(kind==='corner'){halfX(); t.z>0?add(t.x>0?t.x-H:-W,t.x>0?W:t.x+H,-W,t.z-H):add(t.x>0?t.x-H:-W,t.x>0?W:t.x+H,t.z+H,W)}
   if(kind==='hole'){add(-W,t.x-H,-W,W);add(t.x+H,W,-W,W);add(t.x-H,t.x+H,-W,t.z-H);add(t.x-H,t.x+H,t.z+H,W)}
-  const props=[];
+  const N=tall?place.hold.map((v,i)=>y<tall[i]-4?v:0):place.hold, props=[]; if(place.open)for(const q of[...b]){ /* reach out to the nearest tower */
+    const tx=q.x0<=-W||q.x1>=W, tz=q.z0<=-W||q.z1>=W, fx=q.x0<=-W&&q.x1>=W, fz=q.z0<=-W&&q.z1>=W, along=fz&&!fx?!tx:tz, arm=(x0,x1,z0,z1)=>b.push({x0,x1,z0,z1,arm:1});
+    const reach=z=>{let k=0;if(z){if(q.z0<=-W&&N[2]>W)k=arm(q.x0,q.x1,-N[2],-W);if(q.z1>=W&&N[3]>W)k=arm(q.x0,q.x1,W,N[3])}else{if(q.x0<=-W&&N[0]>W)k=arm(-N[0],-W,q.z0,q.z1);if(q.x1>=W&&N[1]>W)k=arm(W,N[1],q.z0,q.z1)}return k}; if(!reach(along))reach(!along)}
   for(const q of b){
     const cx=(q.x0+q.x1)/2, cz=(q.z0+q.z1)/2, w=q.x1-q.x0, d=q.z1-q.z0, e=.45; put(obs,cx,y-.5,cz,w,1,d,p.ob);
-    const free=(x,z)=>Math.abs(x)<W-.1&&Math.abs(z)<W-.1&&!b.some(o=>o!==q&&x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1);
-    if(free(q.x0-.3,cz))put(obs,q.x0+e/2,y+.02,cz,e,.5,d,p.rim); if(free(q.x1+.3,cz))put(obs,q.x1-e/2,y+.02,cz,e,.5,d,p.rim);
-    if(free(cx,q.z0-.3))put(obs,cx,y+.02,q.z0+e/2,w,.5,e,p.rim); if(free(cx,q.z1+.3))put(obs,cx,y+.02,q.z1-e/2,w,.5,e,p.rim);
-    if(w>4.5&&d>4.5&&Math.random()<.6){ /* a bed: the thing that tells you how big everything is */
+    const free=(x,z)=>!b.some(o=>o!==q&&x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1), H=q.edge=[!(N[0]&&q.x0<=-N[0])&&free(q.x0-.3,cz),!(N[1]&&q.x1>=N[1])&&free(q.x1+.3,cz),!(N[2]&&q.z0<=-N[2])&&free(cx,q.z0-.3),!(N[3]&&q.z1>=N[3])&&free(cx,q.z1+.3)];
+    if(H[0])put(obs,q.x0+e/2,y+.02,cz,e,.5,d,p.rim); if(H[1])put(obs,q.x1-e/2,y+.02,cz,e,.5,d,p.rim);
+    if(H[2])put(obs,cx,y+.02,q.z0+e/2,w,.5,e,p.rim); if(H[3])put(obs,cx,y+.02,q.z1-e/2,w,.5,e,p.rim);
+    if(!q.arm&&w>4.5&&d>4.5&&Math.random()<.6){ /* a bed: the thing that tells you how big everything is */
       const bx=cx+rnd(-1,1)*(w/2-2.2), bz=cz+rnd(-1,1)*(d/2-2.2);
       props.push({x:bx,z:bz,hw:.85,hd:1.25,h:.76,up:8.5}); put(obs,bx,y+.3,bz,1.7,.5,2.5,p.trim); put(obs,bx,y+.62,bz+.35,1.6,.25,1.7,p.wall); put(obs,bx,y+.62,bz-.85,1.5,.3,.6,p.lit); put(obs,bx,y+.6,bz-1.3,1.7,1.3,.12,p.rim); put(obs,bx+1.4,y+.35,bz-.9,.6,.7,.6,p.trim);
     }
   }
   const r={y,b,done:false,nx:0,thick:1}, on=(x,z)=>props.find(o=>Math.abs(x-o.x)<o.hw&&Math.abs(z-o.z)<o.hd);
   r.near=(x,z)=>{let m=99;for(const q of b){const d=Math.hypot(Math.max(q.x0-x,0,x-q.x1),Math.max(q.z0-z,0,z-q.z1));if(d<m){m=d;r.nx=(q.x0+q.x1)/2-x}}return m};
-  r.top=(x,z)=>{const o=on(x,z);if(o)return o.h;for(const q of b)if(x>=q.x0&&x<=q.x1&&z>=q.z0&&z<=q.z1){const g=Math.min(q.x0>.1-W?x-q.x0:9,q.x1<W-.1?q.x1-x:9,q.z0>.1-W?z-q.z0:9,q.z1<W-.1?q.z1-z:9);if(g<.45)return b.some(o=>o!==q&&x>o.x0-.1&&x<o.x1+.1&&z>o.z0-.1&&z<o.z1+.1)?0:.27}return 0};
+  r.top=(x,z)=>{const o=on(x,z);if(o)return o.h;for(const q of b)if(x>=q.x0&&x<=q.x1&&z>=q.z0&&z<=q.z1){const e=q.edge,g=Math.min(e[0]?x-q.x0:9,e[1]?q.x1-x:9,e[2]?z-q.z0:9,e[3]?q.z1-z:9);if(g<.45)return b.some(o=>o!==q&&x>o.x0-.1&&x<o.x1+.1&&z>o.z0-.1&&z<o.z1+.1)?0:.27}return 0};
   r.bounce=(x,z)=>{const o=on(x,z);return o?o.up:5.6}; return r;
 }
 
 /* the quilt: from above it reads as the ground */
 const quilt=new T.Mesh(new T.PlaneGeometry(44,44,110,110).rotateX(-Math.PI/2),new T.ShaderMaterial({side:T.DoubleSide,extensions:{derivatives:true},
-  uniforms:{at:{value:new T.Vector2()},pull:{value:0},hole:{value:0},time:{value:0},fogc:{value:new T.Color()},pal:{value:[0,0,0,0].map(()=>new T.Color())}},
+  uniforms:{at:{value:new T.Vector2()},pull:{value:0},hole:{value:0},lim:{value:99},fogr:look.fogr,time:{value:0},fogc:{value:new T.Color()},pal:{value:[0,0,0,0].map(()=>new T.Color())}},
   vertexShader:`uniform vec2 at;uniform float pull,time;varying vec3 w;varying float dep;
     void main(){vec3 p=position;float d=distance(p.xz,at);float k=exp(-d*d/60.);float a=atan(p.z-at.y,p.x-at.x);
     p.y-=pull*k;p.y+=sin(a*9.+sin(d)*.6)*.05*pull*smoothstep(.5,5.,d)*k;p.y+=sin(d*1.3-time*9.)*.03*pull*k;
     vec4 m=modelMatrix*vec4(p,1.);w=vec3(position.x,m.y,position.z);vec4 v=viewMatrix*m;dep=-v.z;gl_Position=projectionMatrix*v;}`,
-  fragmentShader:`uniform vec2 at;uniform float hole;uniform vec3 fogc,pal[4];varying vec3 w;varying float dep;
+  fragmentShader:`uniform vec2 at,fogr;uniform float hole,lim;uniform vec3 fogc,pal[4];varying vec3 w;varying float dep;
     float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-    void main(){vec2 q=w.xz-at;float a=atan(q.y,q.x);float jag=abs(fract(a*2.7)-.5)*3.2+abs(fract(a*7.3+.3)-.5)*1.1;
+    void main(){if(max(abs(w.x),abs(w.z))>lim)discard;vec2 q=w.xz-at;float a=atan(q.y,q.x);float jag=abs(fract(a*2.7)-.5)*3.2+abs(fract(a*7.3+.3)-.5)*1.1;
     if(hole>0.&&length(q)+jag*min(hole,1.)<hole)discard;
     vec2 g=w.xz/2.6;vec2 c=floor(g),f=fract(g);float r=h(c);vec3 col=r<.3?pal[0]:r<.55?pal[1]:r<.78?pal[2]:pal[3];
     vec2 e=min(f,1.-f);float m=min(e.x,e.y);col*=mix(.74,1.,smoothstep(0.,.16,m));
     if(m>.09&&m<.115&&fract((f.x+f.y)*9.)<.6)col=mix(col,vec3(1.),.6);
     if(r>.42&&r<.7&&length(f-.5)<.2)col=pal[0];
     vec3 n=normalize(cross(dFdx(w),dFdy(w)));if(n.y<0.)n=-n;col*=.55+.45*clamp(dot(n,normalize(vec3(-.35,.85,.3))),0.,1.)*1.12;
-    gl_FragColor=vec4(mix(col,fogc,smoothstep(45.,270.,dep)),1.);}`}));
+    gl_FragColor=vec4(mix(col,fogc,smoothstep(fogr.x,fogr.y,dep)),1.);}`}));
 quilt.frustumCulled=false; scene.add(quilt);
 
 /* ---------- ledge, body, and what falls with you ---------- */
@@ -324,7 +376,7 @@ function ragdoll(h){
     BONES.forEach(([a,b],i)=>{const w=vb.subVectors(p[b],p[a]),l=w.length()||1e-6,e=(l-LEN[i])/l,ma=1/MASS[a],mb=1/MASS[b],s=e/(ma+mb);p[a].addScaledVector(w,s*ma);p[b].addScaledVector(w,-s*mb)});
     for(const[a,b,m]of APART){const w=vb.subVectors(p[b],p[a]),l=w.length()||1e-6;if(l>=m)continue;const e=(l-m)/l,ma=1/MASS[a],mb=1/MASS[b],s=e/(ma+mb);p[a].addScaledVector(w,s*ma);p[b].addScaledVector(w,-s*mb)}
     if(k%4===0)for(let i=0;i<p.length;i++){const q=p[i],R=RAD[i];
-      for(const a of['x','z'])if(Math.abs(q[a])>W-R){const s=Math.sign(q[a]);q[a]=s*(W-R);if(k===0&&v[i][a]*s>1)hits.push([i,a==='x'?-s:0,0,a==='z'?-s:0,null])}
+      for(const a of['x','z']){const s=Math.sign(q[a]),lim=Math.abs(place.lim[(a==='z'?2:0)+(s>0?1:0)])-R;if(s*q[a]<=lim)continue;q[a]=s*lim;if(k===0&&v[i][a]*s>1)hits.push([i,a==='x'?-s:0,0,a==='z'?-s:0,null])}
       for(const r of near){const g=r.near(q.x,q.z); if(g>=R)continue; const top=r.y+(g===0?r.top(q.x,q.z):Math.min(r.top(q.x,q.z),.1));
         if(q.y>top+R||q.y<top-r.thick-R)continue;
         if(g===0||q.y>top-.02){const pen=top+R-q.y;if(q.y>top-r.thick*.75||r!==d.row){if(g===0){q.y+=pen<.3?pen:.012;hits.push([i,0,1,0,r])}}else{q.y=top-r.thick-R;hits.push([i,0,-1,0,r])}}
@@ -333,12 +385,12 @@ function ragdoll(h){
   for(let i=0;i<p.length;i++){vz.copy(v[i]);v[i].subVectors(p[i],o[i]).multiplyScalar(1/h);o[i].copy(vz)} /* o now holds the speed before the hit */
   const seen={}; for(const[i,nx,ny,nz,r]of hits){const key=i+','+nx.toFixed(1)+','+ny;if(seen[key])continue;seen[key]=1;const q=v[i],u=o[i],pre=u.x*nx+u.y*ny+u.z*nz,vn=q.x*nx+q.y*ny+q.z*nz,e=pre<-1.2?.24:0,add=Math.max(0,-e*pre)-Math.min(vn,99);
     if(vn<-e*pre){q.x+=nx*add;q.y+=ny*add;q.z+=nz*add} const f=ny?Math.exp(-h*9):Math.exp(-h*4);q.x*=f;q.z*=f;
-    if(pre<-3&&d.t-d.tick>.09){d.tick=d.t;const hard=cl(-pre/16,.15,1);thump(hard,ny?58:74);if(d.first&&S.mode==='crash'){S.kick=Math.max(S.kick,hard*.9);burst(p[i].x,p[i].y-.05,p[i].z,Math.round(hard*12),PAL[S.zone%5].rim,3,.03)}}
+    if(pre<-3&&d.t-d.tick>.09){d.tick=d.t;const hard=cl(-pre/16,.15,1);thump(hard,ny?58:74);if(d.first&&S.mode==='crash'){S.kick=Math.max(S.kick,hard*.9);burst(p[i].x,p[i].y-.05,p[i].z,Math.round(hard*12),PAL[S.zone%PAL.length].rim,3,.03)}}
     if(!d.first&&r){d.cx+=p[i].x;d.cz+=p[i].z;d.cn++;d.hit=r} }
   if(!d.first&&d.row&&!d.cn&&(d.wait+=h)>.05){d.cx=d.p[0].x-(d.ex||0)*.4;d.cz=d.p[0].z-(d.ez||0)*.4;d.cn=1;d.hit=d.row;d.land=1}
   const mid=com(va,v).clone(), over=Math.max(0,mid.y-8.5); for(const q of v){q.sub(mid);const l=q.length();if(l>9)q.multiplyScalar(9/l);q.add(mid);q.y-=over} /* no limb whips faster than a real one could */
   /* the first blow, once the body has flattened against it */
-  if(!d.first&&d.cn&&(d.land=(d.land||0)+h)>.035){ d.first=true; d.land=0; const r=d.hit, c=com(new T.Vector3(),p), cv=com(new T.Vector3(),v), on=r.near(c.x,c.z)===0, hue=PAL[S.zone%5].rim, X=d.cx/d.cn, Z=d.cz/d.cn, up=on?r.bounce(c.x,c.z):-3;
+  if(!d.first&&d.cn&&(d.land=(d.land||0)+h)>.035){ d.first=true; d.land=0; const r=d.hit, c=com(new T.Vector3(),p), cv=com(new T.Vector3(),v), on=r.near(c.x,c.z)===0, hue=PAL[S.zone%PAL.length].rim, X=d.cx/d.cn, Z=d.cz/d.cn, up=on?r.bounce(c.x,c.z):-3;
     v.forEach(q=>{q.sub(cv);const l=q.length();if(l>3)q.multiplyScalar(3/l);q.x+=cv.x*.45;q.z+=cv.z*.45;q.y+=up});
     if(on)kick(rnd(4.6,5.6)*d.spin,rnd(-.25,.25),1); else {const ax=X-c.x,az=Z-c.z,l=Math.hypot(ax,az)||1;kick(6.5,-az/l,ax/l);v.forEach(q=>{q.x-=ax/l*3.2;q.z-=az/l*3.2})}
     S.kick=2.4; thump(1,62); thump(.7,40,.02); gust(.8,0,1500,120,.35,'lowpass'); burst(X,r.y+r.top(X,Z)+.12,Z,34,hue,8,.022);
@@ -364,7 +416,7 @@ function crashCam(dt){
   const d=doll, u=cl(S.since/.5,0,1), e=u*u*(3-2*u);
   if(!d.cam){d.cam=new T.Vector3(S.x,S.y,S.z);d.side=d.com.x>0?-1:1;d.look=d.com.clone();d.was=d.com.clone()}
   va.subVectors(d.com,d.was).multiplyScalar(.94); d.was.copy(d.com); d.look.add(va).lerp(d.com,1-Math.exp(-dt*9)); d.cam.add(va);
-  va.set(cl(d.look.x+d.side*1.35*e,.5-W,W-.5),d.look.y+.45+1.75*e,cl(d.look.z+1.25*e+.05,.5-W,W-.5)); d.cam.lerp(va,1-Math.exp(-dt*12));
+  const Q=place.lim; va.set(cl(d.look.x+d.side*1.35*e,Q[0]+.5,Q[1]-.5),d.look.y+.45+1.75*e,cl(d.look.z+1.25*e+.05,Q[2]+.5,Q[3]-.5)); d.cam.lerp(va,1-Math.exp(-dt*12));
   cam.position.copy(d.cam); cam.up.set(0,.2*e,-1); vb.copy(d.cam); vb.y-=2; cam.lookAt(vb.lerp(d.look,cl(S.since/.3,0,1)));
   const j=S.kick*(steady?0:.012); cam.rotateX(rnd(-j,j)); cam.rotateZ(rnd(-j,j)); d.H.visible=e>.35;
   S.x=cam.position.x; S.y=cam.position.y; S.z=cam.position.z;
@@ -457,8 +509,9 @@ function step(dt){
     S.v+=spec.g*(1-(S.v/spec.vt)**2)*dt; const y0=S.y; S.y-=S.v*dt;
     let ix=(keys.r||0)-(keys.l||0), iz=(keys.d||0)-(keys.u||0); if(!ix&&!iz){const m=stick||mouse;ix=m.x;iz=m.y} const l=Math.hypot(ix,iz); if(l>1){ix/=l;iz/=l}
     const grip=cl(S.since/1.1,0,1), k=1-Math.exp(-dt*4.6*grip); S.vx+=(ix*19-S.vx)*k; S.vz+=(iz*19-S.vz)*k; S.x+=S.vx*dt; S.z+=S.vz*dt;
-    for(const a of['x','z'])if(Math.abs(S[a])>EDGE){S[a]=Math.sign(S[a])*EDGE;if(Math.abs(S['v'+a])>6)gust(.25,a==='x'?Math.sign(S.x):0,500,200,.2);S['v'+a]*=-.12;S.kick=Math.max(S.kick,.35)}
-    const f=S.v/75; wind=cl(f,0,1.15)*(S.zone?cl((S.since-tune.hush*.5)/2,0,1):cl((S.since-tune.hush)/5,0,1)); drone=.45*cl((S.since-1)/4,0,1);
+    for(const a of['x','z']){const s=Math.sign(S[a]),v='v'+a,room=EDGE-Math.abs(S[a]);if(Math.abs(place.lim[(a==='z'?2:0)+(s>0?1:0)])>W||a==='z'&&place.hold[2]===0){S[v]=s*Math.min(S[v]*s,Math.max(room,0)*6);if(room<0)S[a]=s*EDGE;continue} /* no wall there: the wind turns you back */
+      if(room>=0)continue; S[a]=Math.sign(S[a])*EDGE;if(Math.abs(S['v'+a])>6)gust(.25,a==='x'?Math.sign(S.x):0,500,200,.2);S['v'+a]*=-.12;S.kick=Math.max(S.kick,.35)}
+    const f=S.v/75; wind=cl(f,0,1.15)*(S.zone?cl((S.since-tune.hush*.5)/2,0,1):cl((S.since-tune.hush)/5,0,1)); drone=(place.open?.2:.45)*cl((S.since-1)/4,0,1); room=place.open?.8*cl((S.since-1)/3,0,1):0;
     for(const r of rows){ if(r.done||S.y>r.y+BODY+1)continue; const near=r.near(S.x,S.z), nx=r.nx, top=near?0:r.top(S.x,S.z); if(S.y>r.y+BODY+top)continue;
       if(near<BODY){S.y=r.y+BODY+top;return crash(r)}
       if(S.y<r.y-1-BODY){r.done=true; if(near<1.9){S.close++;S.kick=1} gust(cl(1.15-near/9,.1,1)*cl(f,.2,1)*.9,cl(nx/7,-1,1),1500,220,near<1.9?.5:.32)}
@@ -471,11 +524,11 @@ function step(dt){
     if(S.since>.75)S.y+=Math.sin((S.since-.75)*5)*.9*dt*Math.exp(-(S.since-.75));
     S.pull=Math.max(S.pull*0,quiltY-(S.y-1.35)); drone=cl(S.since-.7,0,1)*.6;
     if(S.since>2){ /* it was never the ground */
-      const cloth=quilt.material.uniforms, oldPal=cloth.pal.value.map(c=>c.clone()), qy=quiltY; S.zone++; build(S.zone,S.y);
-      torn={y:qy,pal:oldPal,next:quiltY}; quilt.position.y=qy; cloth.pal.value.forEach((c,i)=>c.copy(oldPal[i])); S.mode='fall'; S.since=0; S.v=0; S.tear=.01; gust(1,0,2600,300,.75); toss(S.y,0); if(stick&&touchAt){stick.x0=touchAt.x;stick.y0=touchAt.y;stick.x=stick.y=0}
+      const cloth=quilt.material.uniforms, oldPal=cloth.pal.value.map(c=>c.clone()), oldLim=cloth.lim.value, qy=quiltY; S.zone++; build(S.zone,S.y);
+      torn={y:qy,pal:oldPal,next:quiltY}; quilt.position.y=qy; cloth.lim.value=oldLim; cloth.pal.value.forEach((c,i)=>c.copy(oldPal[i])); S.mode='fall'; S.since=0; S.v=0; S.tear=.01; gust(1,0,2600,300,.75); toss(S.y,0); if(stick&&touchAt){stick.x0=touchAt.x;stick.y0=touchAt.y;stick.x=stick.y=0}
     }
   }
-  if(torn){S.tear+=dt*(2+S.tear*5); S.pull*=Math.exp(-dt*1.5); if(S.tear>34){const n=PAL[(S.zone+1)%5],U=quilt.material.uniforms; quilt.position.y=torn.next;S.tear=0;S.pull=0;torn=null;[n.wall,n.rim,n.ob,n.trim].forEach((c,i)=>U.pal.value[i].set(c))}}
+  if(torn){S.tear+=dt*(2+S.tear*5); S.pull*=Math.exp(-dt*1.5); if(S.tear>34){const n=PAL[(S.zone+1)%PAL.length],U=quilt.material.uniforms; quilt.position.y=torn.next;U.lim.value=place.quilt;S.tear=0;S.pull=0;torn=null;[n.wall,n.rim,n.ob,n.trim].forEach((c,i)=>U.pal.value[i].set(c))}}
   for(const q of pals){ if(!q.on)continue; const o=q.o; o.visible=true;
     if(!q.stuck){q.v+=spec.g*(1-(q.v/(spec.vt*q.drag))**2)*dt; const y0=o.position.y; o.position.y-=q.v*dt; o.rotation.x+=q.sx*dt;o.rotation.z+=q.sz*dt;
       for(const r of rows)if(y0>r.y&&o.position.y<=r.y+.3&&r.b.some(b=>o.position.x>b.x0&&o.position.x<b.x1&&o.position.z>b.z0&&o.position.z<b.z1)){o.position.y=r.y+.35;q.stuck=true;gust(.12,0,300,120,.15)}
@@ -500,8 +553,8 @@ function draw(dt){
   cam.up.copy(up); cam.lookAt(tgt.copy(cam.position).add(dir)); S.roll+=((live&&!calm?-S.vx*.011:0)-S.roll)*(1-Math.exp(-dt*4)); cam.rotateZ(S.roll+n(31,44)*j*.6); if(S.mode==='crash')crashCam(dt);
   {const l=$('lids');l.style.visibility=S.lid>0?'visible':'hidden';if(S.lid>0){const y=S.lid*76;l.firstChild.style.transform=`translateY(${y}%)`;l.lastChild.style.transform=`translateY(${-y}%)`}}
   SP.forEach((q,i)=>{if(q.l>0){q.l-=dt*2;q.x+=q.vx*dt;q.y+=q.vy*dt;q.z+=q.vz*dt;q.vx*=1-dt*2;q.vz*=1-dt*2}O3.position.set(S.x+(q.x||0),S.y+(q.y||0),S.z+(q.z||0));O3.rotation.set(0,0,0);O3.scale.setScalar(q.l>0?q.r*Math.min(1,q.l*3):0);O3.updateMatrix();sparks.setMatrixAt(i,O3.matrix)}); sparks.instanceMatrix.needsUpdate=true;
-  const yb=S.y-WALLH*.62; for(const m of walls)m.position.y=yb+WALLH/2;
-  const fl0=Math.floor(yb/FLOOR); look.t.value=S.t; look.base.value=fl0; look.py.value=S.y-fl0*FLOOR; look.lean.value=S.watch; look.pass.value=S.pass; [S.x,S.z,-S.x,-S.z].forEach((u,i)=>walls[i].material.uniforms.pu.value=u+W);
+  const yb=S.y-WALLH*.62;
+  const fl0=Math.floor(yb/FLOOR); look.t.value=S.t; look.base.value=fl0; look.py.value=S.y-fl0*FLOOR; look.lean.value=S.watch; look.pass.value=S.pass; look.eye.value.set(S.x,S.z);
   look.gone.value.set(S.mode==='ledge'||S.y>-120?S.gone[0]:-1,S.gone[1],S.gone[2]-fl0);
   if(ledge.visible&&S.y<-60)ledge.visible=false;
   const U=quilt.material.uniforms; U.at.value.set(S.x,S.z); U.pull.value=S.pull; U.hole.value=torn?S.tear:0; U.time.value=S.t;
